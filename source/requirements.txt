@@ -1,0 +1,4 @@
+aiogram == 3.22.0
+aiohttp-socks == 0.12.0
+sqlalchemy == 2.0.49
+aiosqlite == 0.22.1
