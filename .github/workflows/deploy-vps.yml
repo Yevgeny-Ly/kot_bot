@@ -33,16 +33,11 @@ jobs:
           : "${VPS_KNOWN_HOSTS:?Set VPS_KNOWN_HOSTS as a production environment secret}"
 
           install -m 700 -d "$HOME/.ssh"
-          printf '%s\\n' "$VPS_SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
-          printf '%s\\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
 
-          ssh -i "$HOME/.ssh/deploy_key" \\
-            -o BatchMode=yes \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \\
-            "$VPS_USER@$VPS_HOST" \\
-            'set -eu
+          ssh -i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" "$VPS_USER@$VPS_HOST" 'set -eu
              sudo -n -u bot /usr/bin/git -C /opt/bot_kot pull --ff-only origin main
              sudo -n /usr/bin/systemctl restart bot_kot
              systemctl is-active --quiet bot_kot'
