@@ -2,6 +2,9 @@ from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.context import FSMContext
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
 from forms.user import Logging_Form
 from keyboards.catalog import generation_catalog_keyboard
 from database.models.user import User
@@ -36,7 +39,7 @@ def get_reply_keyboard():
 @router.message(Command("start"))
 async def start(message: Message, state: FSMContext):
    await message.answer(
-      "Для регистрации пожалуйста введите номер телефона без +"
+      "Для регистрации введите номер телефона без +. Номер будет сохранён."
    )
    await state.set_state(Logging_Form.number)
 
@@ -81,21 +84,75 @@ async def cancel_processing(message: Message, state: FSMContext):
 
 @router.message(Logging_Form.number, F.text)
 async def number_processing(message: Message, state: FSMContext):
-   if not message.text.isdigit():
+   phone_number = message.text.strip()
+   if not phone_number.isascii() or not phone_number.isdigit():
       await message.answer("Укажите номер телефона без плюса. Используйте только числа")
       return
 
-   if len(message.text) != 11:
+   if len(phone_number) != 11:
       await message.answer("Номер телефона должен состоять из 11 чисел")
       return
 
-   await state.update_data(number = int(message.text))
+   telegram_user = message.from_user
+   if telegram_user is None:
+      await message.answer("Не удалось определить ваш Telegram ID. Попробуйте ещё раз через /start")
+      await state.clear()
+      return
 
-   data = await state.get_data()
-   number = data["number"]
+   fullname = " ".join(
+      part for part in (telegram_user.first_name, telegram_user.last_name) if part
+   )
+
+   duplicate_message = None
+   async with session_maker() as session:
+      registered_phone = await session.scalar(
+         select(User.id).where(User.phone_number == phone_number)
+      )
+      registered_user = await session.scalar(
+         select(User.id).where(User.telegram_id == telegram_user.id)
+      )
+
+      if registered_phone is not None:
+         duplicate_message = (
+            f"Аккаунт по номеру телефона {phone_number} уже прошёл регистрацию."
+         )
+      elif registered_user is not None:
+         duplicate_message = "Ваш Telegram-аккаунт уже прошёл регистрацию."
+      else:
+         session.add(
+            User(
+               telegram_id=telegram_user.id,
+               username=telegram_user.username,
+               fullname=fullname,
+               phone_number=phone_number,
+            )
+         )
+         try:
+            await session.commit()
+         except IntegrityError:
+            await session.rollback()
+            registered_phone = await session.scalar(
+               select(User.id).where(User.phone_number == phone_number)
+            )
+            registered_user = await session.scalar(
+               select(User.id).where(User.telegram_id == telegram_user.id)
+            )
+            if registered_phone is not None:
+               duplicate_message = (
+                  f"Аккаунт по номеру телефона {phone_number} уже прошёл регистрацию."
+               )
+            elif registered_user is not None:
+               duplicate_message = "Ваш Telegram-аккаунт уже прошёл регистрацию."
+            else:
+               raise
+
+   if duplicate_message is not None:
+      await message.answer(duplicate_message)
+      await state.clear()
+      return
 
    await message.answer(
-      f"Успешно прошли регистрацию, на номер: \n {number}",
+      f"Успешно прошли регистрацию, на номер: \n {phone_number}",
       reply_markup = get_reply_keyboard()
       )
    await state.clear()
