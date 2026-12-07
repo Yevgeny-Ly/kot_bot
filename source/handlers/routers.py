@@ -38,6 +38,24 @@ def get_reply_keyboard():
 
 @router.message(Command("start"))
 async def start(message: Message, state: FSMContext):
+   await state.clear()
+
+   if message.from_user is not None:
+      async with session_maker() as session:
+         registered_user = await session.scalar(
+            select(User.id).where(
+               User.telegram_id == message.from_user.id,
+               User.phone_number.is_not(None),
+            )
+         )
+
+      if registered_user is not None:
+         await message.answer(
+            "Вы уже зарегистрированы. Выберите пункт меню:",
+            reply_markup=get_reply_keyboard(),
+         )
+         return
+
    await message.answer(
       "Для регистрации введите номер телефона без +. Номер будет сохранён."
    )
@@ -152,9 +170,9 @@ async def number_processing(message: Message, state: FSMContext):
       return
 
    await message.answer(
-      f"Успешно прошли регистрацию, на номер: \n {phone_number}",
-      reply_markup = get_reply_keyboard()
-      )
+      f"Регистрация завершена. Номер: {phone_number}. Выберите пункт меню:",
+      reply_markup=get_reply_keyboard(),
+   )
    await state.clear()
 
 @router.message(F.text == "Правила и условия")
