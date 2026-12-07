@@ -1,0 +1,43 @@
+name: Deploy bot_kot to VPS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bot-kot-vps-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Pull code and restart bot_kot
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Deploy over SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -eu
+          : "${VPS_HOST:?Set VPS_HOST as a production environment secret}"
+          : "${VPS_USER:?Set VPS_USER as a production environment secret}"
+          : "${VPS_SSH_PRIVATE_KEY:?Set VPS_SSH_PRIVATE_KEY as a production environment secret}"
+          : "${VPS_KNOWN_HOSTS:?Set VPS_KNOWN_HOSTS as a production environment secret}"
+
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
+
+          ssh -i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" "$VPS_USER@$VPS_HOST" 'set -eu
+             sudo -n -u bot /usr/bin/git -C /opt/bot_kot pull --ff-only origin main
+             sudo -n /usr/bin/systemctl restart bot_kot
+             systemctl is-active --quiet bot_kot'

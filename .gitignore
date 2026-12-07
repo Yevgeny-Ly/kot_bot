@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local macOS metadata and SQLite runtime databases
+.DS_Store
+*.db
+*.sqlite
+*.sqlite3
