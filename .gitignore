@@ -227,3 +227,6 @@ __marimo__/
 *.db
 *.sqlite
 *.sqlite3
+
+# SourceCraft is not used by this VPS deployment
+.sourcecraft/
