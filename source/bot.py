@@ -8,6 +8,7 @@ from sqlalchemy import inspect
 from handlers.routers import router
 from database.models import BaseModel
 from database import engine
+from services.moysklad import warm_catalog_cache
 
 
 async def init_database():
@@ -31,6 +32,7 @@ async def init_database():
 
 async def main():
     await init_database()
+    catalog_warm_task = asyncio.create_task(warm_catalog_cache())
     bot = Bot(token=os.environ["BOT_TOKEN"])
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)

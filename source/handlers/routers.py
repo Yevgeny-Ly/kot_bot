@@ -14,6 +14,7 @@ from keyboards.catalog import (
    generation_products_keyboard,
 )
 from database.models.bot_screen import BotScreen
+from database.models.bot_menu import BotMenu
 from database.models.user import User
 from database import session_maker
 from services.moysklad import (
@@ -58,15 +59,41 @@ async def _send_screen(message: Message, text: str, reply_markup=None):
    user_id = message.from_user.id if message.from_user is not None else None
    key = _screen_key(message.chat.id, user_id)
    previous_message_id = await _get_last_screen_message_id(key)
-   if previous_message_id is not None:
-      try:
-         await message.bot.delete_message(message.chat.id, previous_message_id)
-      except TelegramAPIError as error:
-         logger.debug("Could not delete previous bot screen (%s)", type(error).__name__)
+   menu_message_id = await _get_menu_message_id(key)
+   is_menu_message = isinstance(reply_markup, ReplyKeyboardMarkup)
+
+   # Older versions kept the menu keyboard on the last tracked screen. Keep
+   # that message as the menu anchor during the first interaction after update.
+   if (
+      not is_menu_message
+      and menu_message_id is None
+      and previous_message_id is not None
+   ):
+      await _remember_menu_message_id(key, previous_message_id)
+      menu_message_id = previous_message_id
 
    sent_message = await message.answer(text, reply_markup=reply_markup)
-   await _remember_screen_message_id(key, sent_message.message_id)
+   if is_menu_message:
+      old_message_ids = {previous_message_id, menu_message_id} - {
+         None,
+         sent_message.message_id,
+      }
+      for old_message_id in old_message_ids:
+         await _delete_bot_message(message, old_message_id)
+      await _remember_menu_message_id(key, sent_message.message_id)
+      await _forget_screen_message_id(key)
+   else:
+      if previous_message_id is not None and previous_message_id != menu_message_id:
+         await _delete_bot_message(message, previous_message_id)
+      await _remember_screen_message_id(key, sent_message.message_id)
    return sent_message
+
+
+async def _delete_bot_message(message: Message, message_id: int):
+   try:
+      await message.bot.delete_message(message.chat.id, message_id)
+   except TelegramAPIError as error:
+      logger.debug("Could not delete previous bot message (%s)", type(error).__name__)
 
 
 async def _get_last_screen_message_id(key):
@@ -106,6 +133,46 @@ async def _remember_screen_message_id(key, message_id):
    except Exception as error:
       logger.warning("Could not save current bot screen (%s)", type(error).__name__)
    _last_screen_message_ids[key] = message_id
+
+
+async def _get_menu_message_id(key):
+   try:
+      async with session_maker() as session:
+         menu = await session.get(BotMenu, key)
+   except Exception as error:
+      logger.warning("Could not load menu message (%s)", type(error).__name__)
+      return None
+
+   return menu.message_id if menu is not None else None
+
+
+async def _remember_menu_message_id(key, message_id):
+   chat_id, user_id = key
+   try:
+      async with session_maker() as session:
+         menu = await session.get(BotMenu, key)
+         if menu is None:
+            session.add(
+               BotMenu(chat_id=chat_id, user_id=user_id, message_id=message_id)
+            )
+         else:
+            menu.message_id = message_id
+         await session.commit()
+   except Exception as error:
+      logger.warning("Could not save menu message (%s)", type(error).__name__)
+
+
+async def _forget_screen_message_id(key):
+   chat_id, user_id = key
+   try:
+      async with session_maker() as session:
+         screen = await session.get(BotScreen, key)
+         if screen is not None:
+            await session.delete(screen)
+            await session.commit()
+   except Exception as error:
+      logger.warning("Could not clear previous bot screen (%s)", type(error).__name__)
+   _last_screen_message_ids.pop(key, None)
 
 
 @router.message(Command("start"))
@@ -152,6 +219,17 @@ async def _edit_text_safely(message, text, reply_markup=None, user_id=None):
 async def catalog(update: Message | CallbackQuery):
    if isinstance(update, CallbackQuery):
       await update.answer()
+      target_message = update.message
+      user_id = update.from_user.id
+      await _edit_text_safely(
+         target_message,
+         "Загружаю каталог…",
+         InlineKeyboardMarkup(inline_keyboard=[]),
+         user_id=user_id,
+      )
+   else:
+      target_message = await _send_screen(update, "Загружаю каталог…")
+      user_id = update.from_user.id if update.from_user is not None else None
 
    try:
       available_categories = await get_available_categories()
@@ -170,14 +248,9 @@ async def catalog(update: Message | CallbackQuery):
          text = "Сейчас нет товаров в наличии."
          reply_markup = None
 
-   if isinstance(update, Message):
-      await _send_screen(update, text, reply_markup=reply_markup)
-   else:
-      if reply_markup is None:
-         reply_markup = InlineKeyboardMarkup(inline_keyboard=[])
-      await _edit_text_safely(
-         update.message, text, reply_markup, user_id=update.from_user.id
-      )
+   if isinstance(update, CallbackQuery) and reply_markup is None:
+      reply_markup = InlineKeyboardMarkup(inline_keyboard=[])
+   await _edit_text_safely(target_message, text, reply_markup, user_id=user_id)
 
 
 @router.callback_query(F.data.startswith("category:"))

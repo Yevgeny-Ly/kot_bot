@@ -1,6 +1,7 @@
 import asyncio
 import gzip
 import json
+import logging
 import os
 import time
 import urllib.error
@@ -44,6 +45,8 @@ class MoySkladError(Exception):
 _catalog_cache = None
 _catalog_cache_at = 0.0
 _catalog_lock = asyncio.Lock()
+_catalog_refresh_task = None
+logger = logging.getLogger(__name__)
 
 
 def _request_json(path, params=None):
@@ -208,15 +211,11 @@ def _load_catalog_snapshot():
     return result
 
 
-async def _get_catalog_snapshot():
+async def refresh_catalog_cache():
     global _catalog_cache, _catalog_cache_at
 
     if not os.getenv("MOYSKLAD_TOKEN", "").strip():
         raise MoySkladError("Не задан MOYSKLAD_TOKEN")
-
-    now = time.monotonic()
-    if _catalog_cache is not None and now - _catalog_cache_at < CACHE_TTL_SECONDS:
-        return _catalog_cache
 
     async with _catalog_lock:
         now = time.monotonic()
@@ -236,6 +235,53 @@ async def _get_catalog_snapshot():
         _catalog_cache = snapshot
         _catalog_cache_at = time.monotonic()
         return _catalog_cache
+
+
+def _schedule_catalog_refresh():
+    global _catalog_refresh_task
+
+    if _catalog_refresh_task is None or _catalog_refresh_task.done():
+        _catalog_refresh_task = asyncio.create_task(refresh_catalog_cache())
+        _catalog_refresh_task.add_done_callback(_log_refresh_error)
+
+
+def _log_refresh_error(task):
+    try:
+        task.result()
+    except MoySkladError as error:
+        logger.warning("Background MoySklad catalog refresh failed (%s)", str(error))
+    except Exception as error:
+        logger.warning(
+            "Background MoySklad catalog refresh failed (%s)", type(error).__name__
+        )
+
+
+async def warm_catalog_cache():
+    """Load the catalog in the background when the bot starts."""
+    try:
+        await refresh_catalog_cache()
+    except MoySkladError as error:
+        logger.warning("Initial MoySklad catalog load failed (%s)", str(error))
+    except Exception as error:
+        logger.warning(
+            "Initial MoySklad catalog load failed (%s)", type(error).__name__
+        )
+
+
+async def _get_catalog_snapshot():
+    if not os.getenv("MOYSKLAD_TOKEN", "").strip():
+        raise MoySkladError("Не задан MOYSKLAD_TOKEN")
+
+    now = time.monotonic()
+    if _catalog_cache is not None:
+        cache_age = now - _catalog_cache_at
+        if cache_age < CACHE_TTL_SECONDS:
+            return _catalog_cache
+        if cache_age < STALE_CACHE_TTL_SECONDS:
+            _schedule_catalog_refresh()
+            return _catalog_cache
+
+    return await refresh_catalog_cache()
 
 
 async def get_available_categories():
