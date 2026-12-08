@@ -1,7 +1,7 @@
 import logging
 
 from aiogram import Router, F
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.context import FSMContext
@@ -24,6 +24,7 @@ from services.moysklad import (
 router = Router()
 logger = logging.getLogger(__name__)
 PRODUCTS_PER_PAGE = 10
+_last_screen_message_ids = {}
 
 Catalog = {
    "iphone": { "text": "iPhone" },
@@ -47,6 +48,28 @@ def get_reply_keyboard():
    )
    return keyboard
 
+
+def _screen_key(chat_id: int, user_id: int | None):
+   return chat_id, user_id or chat_id
+
+
+async def _send_screen(message: Message, text: str, reply_markup=None):
+   key = _screen_key(
+      message.chat.id,
+      message.from_user.id if message.from_user is not None else None,
+   )
+   previous_message_id = _last_screen_message_ids.get(key)
+   if previous_message_id is not None:
+      try:
+         await message.bot.delete_message(message.chat.id, previous_message_id)
+      except TelegramAPIError as error:
+         logger.debug("Could not delete previous bot screen (%s)", type(error).__name__)
+
+   sent_message = await message.answer(text, reply_markup=reply_markup)
+   _last_screen_message_ids[key] = sent_message.message_id
+   return sent_message
+
+
 @router.message(Command("start"))
 async def start(message: Message, state: FSMContext):
    await state.clear()
@@ -61,25 +84,28 @@ async def start(message: Message, state: FSMContext):
          )
 
       if registered_user is not None:
-         await message.answer(
-            "Вы уже зарегистрированы. Выберите пункт меню:",
+         await _send_screen(
+            message,
+            "Вы уже зарегистрированы.",
             reply_markup=get_reply_keyboard(),
          )
          return
 
-   await message.answer(
+   await _send_screen(
+      message,
       "Для регистрации введите номер телефона без +. Номер будет сохранён.",
       reply_markup=get_reply_keyboard(),
    )
    await state.set_state(Logging_Form.number)
 
 
-async def _edit_text_safely(message, text, reply_markup=None):
+async def _edit_text_safely(message, text, reply_markup=None, user_id=None):
    try:
       await message.edit_text(text=text, reply_markup=reply_markup)
    except TelegramBadRequest as error:
       if "message is not modified" not in str(error).casefold():
          raise
+   _last_screen_message_ids[_screen_key(message.chat.id, user_id)] = message.message_id
 
 @router.callback_query(F.data == "catalog")
 @router.message(F.text == "Каталог")
@@ -105,11 +131,13 @@ async def catalog(update: Message | CallbackQuery):
          reply_markup = None
 
    if isinstance(update, Message):
-      await update.answer(text, reply_markup=reply_markup)
+      await _send_screen(update, text, reply_markup=reply_markup)
    else:
       if reply_markup is None:
          reply_markup = InlineKeyboardMarkup(inline_keyboard=[])
-      await _edit_text_safely(update.message, text, reply_markup)
+      await _edit_text_safely(
+         update.message, text, reply_markup, user_id=update.from_user.id
+      )
 
 
 @router.callback_query(F.data.startswith("category:"))
@@ -161,6 +189,7 @@ async def _show_catalog_page(callback: CallbackQuery, category_key: str, page: i
                [InlineKeyboardButton(text="⬅ Назад", callback_data="catalog")]
             ]
          ),
+         user_id=callback.from_user.id,
       )
       return
 
@@ -198,27 +227,34 @@ async def _show_catalog_page(callback: CallbackQuery, category_key: str, page: i
       reply_markup=generation_products_keyboard(
          category_key, page, total, PRODUCTS_PER_PAGE
       ),
+      user_id=callback.from_user.id,
    )
 
 @router.message(Command("cancel"))
 async def cancel_processing(message: Message, state: FSMContext):
    await state.clear()
-   await message.answer("Регистрация отклонена")
+   await _send_screen(message, "Регистрация отклонена")
 
 @router.message(Logging_Form.number, F.text)
 async def number_processing(message: Message, state: FSMContext):
    phone_number = message.text.strip()
    if not phone_number.isascii() or not phone_number.isdigit():
-      await message.answer("Укажите номер телефона без плюса. Используйте только числа")
+      await _send_screen(
+         message,
+         "Укажите номер телефона без плюса. Используйте только числа",
+      )
       return
 
    if len(phone_number) != 11:
-      await message.answer("Номер телефона должен состоять из 11 чисел")
+      await _send_screen(message, "Номер телефона должен состоять из 11 чисел")
       return
 
    telegram_user = message.from_user
    if telegram_user is None:
-      await message.answer("Не удалось определить ваш Telegram ID. Попробуйте ещё раз через /start")
+      await _send_screen(
+         message,
+         "Не удалось определить ваш Telegram ID. Попробуйте ещё раз через /start",
+      )
       await state.clear()
       return
 
@@ -270,19 +306,21 @@ async def number_processing(message: Message, state: FSMContext):
                raise
 
    if duplicate_message is not None:
-      await message.answer(duplicate_message)
+      await _send_screen(message, duplicate_message)
       await state.clear()
       return
 
-   await message.answer(
-      f"Регистрация завершена. Номер: {phone_number}. Выберите пункт меню:",
+   await _send_screen(
+      message,
+      f"Регистрация завершена. Номер: {phone_number}.",
       reply_markup=get_reply_keyboard(),
    )
    await state.clear()
 
 @router.message(F.text == "Правила и условия")
 async def terms_and_conditions(message: Message):
-   await message.answer(
+   await _send_screen(
+      message,
       "Можем принимать оплату в USDT 💸 \nКурс и условия согласовываем на момент расчёта."
       "\n🚨Уважаемые клиенты, перед активацией устройств осматривайте их на наличие дефектов."
       "Активированные устройства обмену или возврату подлежат в следующих случаях:"
