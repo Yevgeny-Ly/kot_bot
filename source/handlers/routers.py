@@ -1,3 +1,5 @@
+import logging
+
 from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
@@ -6,24 +8,28 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from forms.user import Logging_Form
-from keyboards.catalog import generation_catalog_keyboard
+from keyboards.catalog import (
+   generation_catalog_keyboard,
+   generation_products_keyboard,
+)
 from database.models.user import User
 from database import session_maker
+from services.moysklad import MoySkladError, get_category_products
 
 router = Router()
+logger = logging.getLogger(__name__)
+PRODUCTS_PER_PAGE = 10
 
 Catalog = {
-   "special_offers" : { "text" : "Специальное предлложение", "description" : "Знойные скидки" },
-   "iphone" : { "text" : "iPhone", "description" : "Яблоки" },
-   "xiaomi" : { "text" : "Xiaomi", "description" : "Сяоми" },
-   "realme" : { "text" : "Realme", "description" : "Рил Ми" },
-   "poco" : { "text" : "Poco", "description" : "Покофоны" },
-   "redmi" : { "text" : "Redmi", "description" : "Рэдми" },
-   "infinix" : { "text" : "Infinix", "description" : "Инфиникс" },
-   "pad" : { "text" : "Планшеты", "description" : "Планшеты" },
-   "music_speaker": { "text": "Колонки", "description" : "Качественные колонки" },
-   "cameras": { "text": "Фотоаппараты", "description" : "Запечатли события" },
-   "button_telephones": { "text": "Кнопочные телефоны", "description" : "Возвращают в прошлое" }
+   "iphone": { "text": "iPhone" },
+   "xiaomi": { "text": "Xiaomi" },
+   "realme": { "text": "Realme" },
+   "poco": { "text": "Poco" },
+   "redmi": { "text": "Redmi" },
+   "infinix": { "text": "Infinix" },
+   "pad": { "text": "Планшеты" },
+   "music_speaker": { "text": "Колонки" },
+   "button_telephones": { "text": "Кнопочные телефоны" },
 }
 
 def get_reply_keyboard():
@@ -80,19 +86,81 @@ async def catalog(update: Message | CallbackQuery):
 async def category_info(callback: CallbackQuery):
    category_key = callback.data.split(":")[-1]
    category = Catalog.get(category_key)
+   if category is None:
+      await callback.answer("Эта категория пока не подключена.", show_alert=True)
+      return
+
+   await _show_catalog_page(callback, category_key, 0)
+
+
+@router.callback_query(F.data.startswith("products:"))
+async def products_page(callback: CallbackQuery):
+   try:
+      _, category_key, page_text = callback.data.split(":", 2)
+      page = max(int(page_text), 0)
+   except (ValueError, AttributeError):
+      await callback.answer("Не удалось открыть эту страницу.", show_alert=True)
+      return
+
+   if category_key not in Catalog:
+      await callback.answer("Эта категория пока не подключена.", show_alert=True)
+      return
+
+   await _show_catalog_page(callback, category_key, page)
+
+
+def _format_stock(value):
+   stock = value.normalize()
+   return format(stock, "f").replace(".", ",")
+
+
+async def _show_catalog_page(callback: CallbackQuery, category_key: str, page: int):
+   category = Catalog[category_key]
+   await callback.answer()
+
+   try:
+      products = await get_category_products(category_key)
+   except MoySkladError as error:
+      logger.error("MoySklad catalog request failed (%s)", type(error).__name__)
+      text = "Не удалось получить каталог. Попробуйте открыть категорию позже."
+      await callback.message.edit_text(
+         text=text,
+         reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[
+               [InlineKeyboardButton(text="⬅ Назад", callback_data="catalog")]
+            ]
+         ),
+      )
+      return
+
+   total = len(products)
+   page_count = max((total + PRODUCTS_PER_PAGE - 1) // PRODUCTS_PER_PAGE, 1)
+   page = min(page, page_count - 1)
+   start = page * PRODUCTS_PER_PAGE
+   visible_products = products[start : start + PRODUCTS_PER_PAGE]
+
+   if visible_products:
+      lines = [
+         f"• {product['name']} — {_format_stock(product['free_stock'])} шт."
+         for product in visible_products
+      ]
+      text = (
+         f"📦 {category['text']}\n"
+         f"Доступный остаток на складе «Основной склад» с учётом резервов.\n\n"
+         + "\n".join(lines)
+         + f"\n\nСтраница {page + 1} из {page_count}. Всего позиций: {total}."
+      )
+   else:
+      text = (
+         f"📦 {category['text']}\n"
+         "В этой категории пока нет позиций с остатками на складе «Основной склад»."
+      )
 
    await callback.message.edit_text(
-      text = category["description"],
-      reply_markup = InlineKeyboardMarkup(
-        inline_keyboard = [
-           [
-              InlineKeyboardButton(
-                 text = "⬅ Назад",
-                 callback_data = "catalog"
-              )
-           ]
-        ]
-      )
+      text=text,
+      reply_markup=generation_products_keyboard(
+         category_key, page, total, PRODUCTS_PER_PAGE
+      ),
    )
 
 @router.message(Command("cancel"))
