@@ -1,6 +1,7 @@
 import logging
 
 from aiogram import Router, F
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.context import FSMContext
@@ -67,9 +68,18 @@ async def start(message: Message, state: FSMContext):
          return
 
    await message.answer(
-      "Для регистрации введите номер телефона без +. Номер будет сохранён."
+      "Для регистрации введите номер телефона без +. Номер будет сохранён.",
+      reply_markup=get_reply_keyboard(),
    )
    await state.set_state(Logging_Form.number)
+
+
+async def _edit_text_safely(message, text, reply_markup=None):
+   try:
+      await message.edit_text(text=text, reply_markup=reply_markup)
+   except TelegramBadRequest as error:
+      if "message is not modified" not in str(error).casefold():
+         raise
 
 @router.callback_query(F.data == "catalog")
 @router.message(F.text == "Каталог")
@@ -97,7 +107,9 @@ async def catalog(update: Message | CallbackQuery):
    if isinstance(update, Message):
       await update.answer(text, reply_markup=reply_markup)
    else:
-      await update.message.edit_text(text, reply_markup=reply_markup)
+      if reply_markup is None:
+         reply_markup = InlineKeyboardMarkup(inline_keyboard=[])
+      await _edit_text_safely(update.message, text, reply_markup)
 
 
 @router.callback_query(F.data.startswith("category:"))
@@ -141,7 +153,8 @@ async def _show_catalog_page(callback: CallbackQuery, category_key: str, page: i
    except MoySkladError as error:
       logger.error("MoySklad catalog request failed (%s)", type(error).__name__)
       text = "Не удалось получить каталог. Попробуйте открыть категорию позже."
-      await callback.message.edit_text(
+      await _edit_text_safely(
+         callback.message,
          text=text,
          reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
@@ -162,11 +175,16 @@ async def _show_catalog_page(callback: CallbackQuery, category_key: str, page: i
          f"• {product['name']} — {_format_stock(product['free_stock'])} шт."
          for product in visible_products
       ]
+      pagination = (
+         f"\n\nСтраница {page + 1} из {page_count}."
+         if page_count > 1
+         else ""
+      )
       text = (
          f"📦 {category['text']}\n"
          "\n"
          + "\n".join(lines)
-         + f"\n\nСтраница {page + 1} из {page_count}. Всего позиций: {total}."
+         + pagination
       )
    else:
       text = (
@@ -174,7 +192,8 @@ async def _show_catalog_page(callback: CallbackQuery, category_key: str, page: i
          "В этой категории сейчас нет товаров в наличии."
       )
 
-   await callback.message.edit_text(
+   await _edit_text_safely(
+      callback.message,
       text=text,
       reply_markup=generation_products_keyboard(
          category_key, page, total, PRODUCTS_PER_PAGE
