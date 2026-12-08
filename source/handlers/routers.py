@@ -86,6 +86,7 @@ async def _send_screen(message: Message, text: str, reply_markup=None):
       if previous_message_id is not None and previous_message_id != menu_message_id:
          await _delete_bot_message(message, previous_message_id)
       await _remember_screen_message_id(key, sent_message.message_id)
+   await _delete_user_message(message)
    return sent_message
 
 
@@ -94,6 +95,15 @@ async def _delete_bot_message(message: Message, message_id: int):
       await message.bot.delete_message(message.chat.id, message_id)
    except TelegramAPIError as error:
       logger.debug("Could not delete previous bot message (%s)", type(error).__name__)
+
+
+async def _delete_user_message(message: Message):
+   if message.chat.type != "private":
+      return
+   try:
+      await message.delete()
+   except TelegramAPIError as error:
+      logger.debug("Could not delete incoming user message (%s)", type(error).__name__)
 
 
 async def _get_last_screen_message_id(key):
@@ -446,3 +456,8 @@ async def terms_and_conditions(message: Message):
       "\n- проблема с боковыми кнопками (проблема обнаружена в день активации)"
       "\nГарантия действует в течении установленных сроков обслуживания - 7 дней с момента отгрузки."
    )
+
+
+@router.message()
+async def delete_unhandled_message(message: Message):
+   await _delete_user_message(message)
