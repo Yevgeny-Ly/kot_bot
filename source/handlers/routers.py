@@ -13,6 +13,7 @@ from keyboards.catalog import (
    generation_catalog_keyboard,
    generation_products_keyboard,
 )
+from database.models.bot_screen import BotScreen
 from database.models.user import User
 from database import session_maker
 from services.moysklad import (
@@ -54,11 +55,9 @@ def _screen_key(chat_id: int, user_id: int | None):
 
 
 async def _send_screen(message: Message, text: str, reply_markup=None):
-   key = _screen_key(
-      message.chat.id,
-      message.from_user.id if message.from_user is not None else None,
-   )
-   previous_message_id = _last_screen_message_ids.get(key)
+   user_id = message.from_user.id if message.from_user is not None else None
+   key = _screen_key(message.chat.id, user_id)
+   previous_message_id = await _get_last_screen_message_id(key)
    if previous_message_id is not None:
       try:
          await message.bot.delete_message(message.chat.id, previous_message_id)
@@ -66,8 +65,47 @@ async def _send_screen(message: Message, text: str, reply_markup=None):
          logger.debug("Could not delete previous bot screen (%s)", type(error).__name__)
 
    sent_message = await message.answer(text, reply_markup=reply_markup)
-   _last_screen_message_ids[key] = sent_message.message_id
+   await _remember_screen_message_id(key, sent_message.message_id)
    return sent_message
+
+
+async def _get_last_screen_message_id(key):
+   cached_message_id = _last_screen_message_ids.get(key)
+   if cached_message_id is not None:
+      return cached_message_id
+
+   try:
+      async with session_maker() as session:
+         screen = await session.get(BotScreen, key)
+   except Exception as error:
+      logger.warning("Could not load previous bot screen (%s)", type(error).__name__)
+      return None
+
+   if screen is None:
+      return None
+   _last_screen_message_ids[key] = screen.message_id
+   return screen.message_id
+
+
+async def _remember_screen_message_id(key, message_id):
+   chat_id, user_id = key
+   try:
+      async with session_maker() as session:
+         screen = await session.get(BotScreen, key)
+         if screen is None:
+            session.add(
+               BotScreen(
+                  chat_id=chat_id,
+                  user_id=user_id,
+                  message_id=message_id,
+               )
+            )
+         else:
+            screen.message_id = message_id
+         await session.commit()
+   except Exception as error:
+      logger.warning("Could not save current bot screen (%s)", type(error).__name__)
+   _last_screen_message_ids[key] = message_id
 
 
 @router.message(Command("start"))
@@ -105,7 +143,9 @@ async def _edit_text_safely(message, text, reply_markup=None, user_id=None):
    except TelegramBadRequest as error:
       if "message is not modified" not in str(error).casefold():
          raise
-   _last_screen_message_ids[_screen_key(message.chat.id, user_id)] = message.message_id
+   await _remember_screen_message_id(
+      _screen_key(message.chat.id, user_id), message.message_id
+   )
 
 @router.callback_query(F.data == "catalog")
 @router.message(F.text == "Каталог")
