@@ -14,7 +14,11 @@ from keyboards.catalog import (
 )
 from database.models.user import User
 from database import session_maker
-from services.moysklad import MoySkladError, get_category_products
+from services.moysklad import (
+   MoySkladError,
+   get_available_categories,
+   get_category_products,
+)
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -70,16 +74,30 @@ async def start(message: Message, state: FSMContext):
 @router.callback_query(F.data == "catalog")
 @router.message(F.text == "Каталог")
 async def catalog(update: Message | CallbackQuery):
-   if isinstance(update, Message):
-      await update.answer(
-         "Выберите категорию",
-         reply_markup=generation_catalog_keyboard(Catalog)
-      )
+   if isinstance(update, CallbackQuery):
+      await update.answer()
+
+   try:
+      available_categories = await get_available_categories()
+   except MoySkladError as error:
+      logger.error("MoySklad catalog request failed (%s)", type(error).__name__)
+      text = "Не удалось получить каталог. Попробуйте открыть его позже."
+      reply_markup = None
    else:
-      await update.message.edit_text(
-         "Выберите категорию",
-         reply_markup=generation_catalog_keyboard(Catalog)
-      )
+      available_catalog = {
+         key: Catalog[key] for key in available_categories if key in Catalog
+      }
+      if available_catalog:
+         text = "Выберите категорию"
+         reply_markup = generation_catalog_keyboard(available_catalog)
+      else:
+         text = "Сейчас нет товаров в наличии."
+         reply_markup = None
+
+   if isinstance(update, Message):
+      await update.answer(text, reply_markup=reply_markup)
+   else:
+      await update.message.edit_text(text, reply_markup=reply_markup)
 
 
 @router.callback_query(F.data.startswith("category:"))
@@ -146,14 +164,14 @@ async def _show_catalog_page(callback: CallbackQuery, category_key: str, page: i
       ]
       text = (
          f"📦 {category['text']}\n"
-         f"Доступный остаток на складе «Основной склад» с учётом резервов.\n\n"
+         "\n"
          + "\n".join(lines)
          + f"\n\nСтраница {page + 1} из {page_count}. Всего позиций: {total}."
       )
    else:
       text = (
          f"📦 {category['text']}\n"
-         "В этой категории пока нет позиций с остатками на складе «Основной склад»."
+         "В этой категории сейчас нет товаров в наличии."
       )
 
    await callback.message.edit_text(

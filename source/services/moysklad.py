@@ -149,7 +149,6 @@ def _load_catalog_snapshot():
         {
             "stockType": "freeStock",
             "filter": f"storeId={store['id']}",
-            "include": "zeroLines",
         },
     )
     stock_by_id = {
@@ -182,6 +181,9 @@ def _load_catalog_snapshot():
         item_id = str(item.get("id") or "")
         if not path or not item_id:
             continue
+        free_stock = stock_by_id.get(item_id, Decimal(0))
+        if free_stock <= 0:
+            continue
 
         for category_key, settings in CATEGORY_FOLDERS.items():
             include_descendants = settings.get("include_descendants", False)
@@ -196,9 +198,7 @@ def _load_catalog_snapshot():
                         "name": " ".join(
                             (item.get("name") or "Без названия").split()
                         ),
-                        "free_stock": max(
-                            stock_by_id.get(item_id, Decimal(0)), Decimal(0)
-                        ),
+                        "free_stock": free_stock,
                     }
                 )
                 break
@@ -208,22 +208,20 @@ def _load_catalog_snapshot():
     return result
 
 
-async def get_category_products(category_key):
+async def _get_catalog_snapshot():
     global _catalog_cache, _catalog_cache_at
 
     if not os.getenv("MOYSKLAD_TOKEN", "").strip():
         raise MoySkladError("Не задан MOYSKLAD_TOKEN")
-    if category_key not in CATEGORY_FOLDERS:
-        return []
 
     now = time.monotonic()
     if _catalog_cache is not None and now - _catalog_cache_at < CACHE_TTL_SECONDS:
-        return list(_catalog_cache.get(category_key, []))
+        return _catalog_cache
 
     async with _catalog_lock:
         now = time.monotonic()
         if _catalog_cache is not None and now - _catalog_cache_at < CACHE_TTL_SECONDS:
-            return list(_catalog_cache.get(category_key, []))
+            return _catalog_cache
         try:
             snapshot = await asyncio.to_thread(_load_catalog_snapshot)
         except MoySkladError:
@@ -232,9 +230,25 @@ async def get_category_products(category_key):
                 _catalog_cache is not None
                 and now - _catalog_cache_at < STALE_CACHE_TTL_SECONDS
             ):
-                return list(_catalog_cache.get(category_key, []))
+                return _catalog_cache
             raise
 
         _catalog_cache = snapshot
         _catalog_cache_at = time.monotonic()
-        return list(snapshot.get(category_key, []))
+        return _catalog_cache
+
+
+async def get_available_categories():
+    snapshot = await _get_catalog_snapshot()
+    return tuple(
+        category_key
+        for category_key, products in snapshot.items()
+        if products
+    )
+
+
+async def get_category_products(category_key):
+    if category_key not in CATEGORY_FOLDERS:
+        return []
+    snapshot = await _get_catalog_snapshot()
+    return list(snapshot.get(category_key, []))
