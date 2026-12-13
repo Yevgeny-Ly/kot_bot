@@ -1,13 +1,9 @@
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+from settings import settings
 from .models.user import User
-from .models.bot_screen import BotScreen
-from .models.bot_menu import BotMenu
-import os
-
-BD_Path = os.getenv("DB_PATH", os.path.join("/tmp", "kot_opt.db"))
-
+from .models.chat_message import ChatMessage
 engine = create_async_engine(
-    url = f"sqlite+aiosqlite:///{BD_Path}"
+    url=f"sqlite+aiosqlite:///{settings.database_path}"
 )
 
 session_maker = async_sessionmaker(engine, expire_on_commit = False)

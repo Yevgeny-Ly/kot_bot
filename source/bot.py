@@ -1,42 +1,34 @@
 import asyncio
-import os
-
+from contextlib import suppress
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
-from sqlalchemy import inspect
 
 from handlers.routers import router
-from database.models import BaseModel
 from database import engine
+from database.bootstrap import initialize_database
 from services.moysklad import warm_catalog_cache
-
-
-async def init_database():
-    async with engine.begin() as conn:
-        await conn.run_sync(BaseModel.metadata.create_all)
-        columns = await conn.run_sync(
-            lambda sync_conn: {
-                column["name"]
-                for column in inspect(sync_conn).get_columns("users")
-            }
-        )
-        if "phone_number" not in columns:
-            await conn.exec_driver_sql(
-                "ALTER TABLE users ADD COLUMN phone_number VARCHAR(32)"
-            )
-        await conn.exec_driver_sql(
-            "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_phone_number "
-            "ON users (phone_number)"
-        )
+from settings import settings
 
 
 async def main():
-    await init_database()
-    catalog_warm_task = asyncio.create_task(warm_catalog_cache())
-    bot = Bot(token=os.environ["BOT_TOKEN"])
+    if not settings.bot_token:
+        raise RuntimeError("Не задан BOT_TOKEN")
+
+    await initialize_database()
+    bot = Bot(token=settings.bot_token)
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
-    await bot.delete_webhook()
-    await dp.start_polling(bot)
+    catalog_warm_task = asyncio.create_task(warm_catalog_cache())
+    try:
+        await bot.delete_webhook()
+        await dp.start_polling(bot)
+    finally:
+        catalog_warm_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await catalog_warm_task
+        await bot.session.close()
+        await engine.dispose()
 
-asyncio.run(main())
+
+if __name__ == "__main__":
+    asyncio.run(main())

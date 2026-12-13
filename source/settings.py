@@ -1,0 +1,23 @@
+import os
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Settings:
+    bot_token: str
+    moysklad_token: str
+    database_path: str
+    store_name: str = "Основной склад"
+    products_per_page: int = 10
+    catalog_cache_ttl_seconds: int = 60
+    stale_catalog_cache_ttl_seconds: int = 15 * 60
+    moysklad_request_timeout_seconds: int = 20
+    moysklad_page_size: int = 1000
+    moysklad_id_batch_size: int = 25
+
+
+settings = Settings(
+    bot_token=os.getenv("BOT_TOKEN", "").strip(),
+    moysklad_token=os.getenv("MOYSKLAD_TOKEN", "").strip(),
+    database_path=os.getenv("DB_PATH", "/tmp/kot_opt.db"),
+)

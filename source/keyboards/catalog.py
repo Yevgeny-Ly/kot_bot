@@ -1,20 +1,18 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from catalog_data import CATEGORIES
 
 
-def generation_catalog_keyboard(catalog):
-    keyboard = InlineKeyboardMarkup(inline_keyboard = [])
-
-    for category_callback, category in catalog.items():
-        keyboard.inline_keyboard.append(
-            [
-                InlineKeyboardButton(
-                    text = category["text"],
-                    callback_data = f"category:{ category_callback }"
-                )
-            ]
-        )
-
-    return keyboard
+def generation_catalog_keyboard(category_keys):
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=CATEGORIES[key].title,
+                callback_data=f"category:{key}",
+            )
+        ]
+        for key in category_keys
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def generation_products_keyboard(category_key, page, total, page_size):
