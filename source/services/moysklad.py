@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from decimal import Decimal, InvalidOperation
 
 from catalog_data import CATEGORIES
