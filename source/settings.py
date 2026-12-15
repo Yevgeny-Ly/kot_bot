@@ -8,6 +8,10 @@ class Settings:
     bot_token: str
     moysklad_token: str
     database_path: str
+    seller_username: str = "x_K_O_T_x_zakaz"
+    business_timezone: str = "Europe/Moscow"
+    order_start_hour: int = 9
+    order_end_hour: int = 18
     store_name: str = "Основной склад"
     products_per_page: int = 10
     catalog_cache_ttl_seconds: int = 60
@@ -22,6 +26,11 @@ settings = Settings(
     bot_token=os.getenv("BOT_TOKEN", "").strip(),
     moysklad_token=os.getenv("MOYSKLAD_TOKEN", "").strip(),
     database_path=os.getenv("DB_PATH", "/tmp/kot_opt.db"),
+    seller_username=(
+        os.getenv("ORDER_SELLER_USERNAME", "x_K_O_T_x_zakaz")
+        .strip()
+        .lstrip("@")
+    ),
     price_data_directory=(
         os.getenv("PRICE_DATA_DIR", "").strip()
         or str(Path(__file__).resolve().parents[1] / "data" / "prices")

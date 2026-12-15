@@ -9,10 +9,12 @@ from database.repositories.cart import (
     list_cart_items,
     remove_cart_item,
 )
+from database.repositories.orders import get_pending_reservation_order
 from keyboards.cart import generation_cart_keyboard
 from services.chat_screens import edit_screen, send_screen
 from services.moysklad import get_catalog_products_by_sku
 from services.moysklad_client import MoySkladError
+from services.order_checkout import CheckoutError, CheckoutPending, checkout_cart
 from services.pricing import format_price
 from settings import settings
 
@@ -27,6 +29,17 @@ def _empty_cart_keyboard():
             [InlineKeyboardButton(text="Открыть каталог", callback_data="catalog")]
         ]
     )
+
+
+def _checkout_result_keyboard(*, retry=False):
+    rows = []
+    if retry:
+        rows.append(
+            [InlineKeyboardButton(text="Повторить оформление", callback_data="cart:checkout")]
+        )
+    rows.append([InlineKeyboardButton(text="Открыть корзину", callback_data="cart:view")])
+    rows.append([InlineKeyboardButton(text="Каталог", callback_data="catalog")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def _render_cart_page(message, telegram_id: int, page: int):
@@ -110,6 +123,60 @@ async def view_cart(update: Message | CallbackQuery):
 
 @router.callback_query(F.data.startswith("cart:"))
 async def cart_action(callback: CallbackQuery):
+    if callback.data == "cart:checkout":
+        await callback.answer("Проверяю наличие и оформляю заказ…")
+        if callback.message is None:
+            return
+        await edit_screen(
+            callback.message,
+            "Оформляю заказ…",
+            InlineKeyboardMarkup(inline_keyboard=[]),
+            callback.from_user.id,
+        )
+        try:
+            _order_id, notification_sent = await checkout_cart(
+                callback.from_user.id,
+                callback.bot,
+            )
+        except CheckoutPending:
+            await edit_screen(
+                callback.message,
+                "Не удалось подтвердить резерв в МойСклад. Корзина сохранена. "
+                "Повторите оформление позже; новый заказ не создавайте.",
+                _checkout_result_keyboard(retry=True),
+                callback.from_user.id,
+            )
+        except CheckoutError as error:
+            await edit_screen(
+                callback.message,
+                str(error),
+                _checkout_result_keyboard(retry=False),
+                callback.from_user.id,
+            )
+        except Exception as error:
+            logger.exception("Order checkout failed (%s)", type(error).__name__)
+            await edit_screen(
+                callback.message,
+                "Не удалось завершить оформление. Корзина сохранена. "
+                "Повторите оформление позже.",
+                _checkout_result_keyboard(retry=True),
+                callback.from_user.id,
+            )
+        else:
+            text = (
+                "Заказ отправлен продавцу."
+                if notification_sent
+                else "Заказ сохранён, но уведомление продавцу пока не доставлено. "
+                "Повторно оформлять его не нужно; бот повторит отправку автоматически."
+            )
+            await edit_screen(
+                callback.message,
+                text,
+                _checkout_result_keyboard(retry=False),
+                callback.from_user.id,
+            )
+        return
+
     parts = (callback.data or "").split(":", 2)
     if len(parts) != 3:
         await callback.answer("Не удалось выполнить действие.", show_alert=True)
@@ -132,6 +199,12 @@ async def cart_action(callback: CallbackQuery):
         except ValueError:
             await callback.answer("Не удалось изменить количество.", show_alert=True)
             return
+        if await get_pending_reservation_order(telegram_id) is not None:
+            await callback.answer(
+                "Оформление уже начато. Повторите кнопку «Оформить заказ».",
+                show_alert=True,
+            )
+            return
         await change_cart_quantity(
             telegram_id,
             sku,
@@ -144,6 +217,12 @@ async def cart_action(callback: CallbackQuery):
             page = max(int(page_text), 0)
         except ValueError:
             await callback.answer("Не удалось удалить позицию.", show_alert=True)
+            return
+        if await get_pending_reservation_order(telegram_id) is not None:
+            await callback.answer(
+                "Оформление уже начато. Повторите кнопку «Оформить заказ».",
+                show_alert=True,
+            )
             return
         await remove_cart_item(telegram_id, sku)
         await callback.answer("Позиция удалена")

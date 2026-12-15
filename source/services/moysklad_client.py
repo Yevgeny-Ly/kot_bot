@@ -14,8 +14,12 @@ API_BASE = "https://api.moysklad.ru/api/remap/1.2/"
 class MoySkladError(Exception):
     """Safe integration error without credentials or raw response bodies."""
 
+    def __init__(self, message, *, retryable=False):
+        super().__init__(message)
+        self.retryable = retryable
 
-def request_json(path, params=None):
+
+def request_json(path, params=None, *, method="GET", body=None):
     if not settings.moysklad_token:
         raise MoySkladError("Не задан MOYSKLAD_TOKEN")
 
@@ -23,13 +27,19 @@ def request_json(path, params=None):
     if params:
         url += "?" + urllib.parse.urlencode(params)
 
+    payload = None if body is None else json.dumps(body).encode("utf-8")
+    headers = {
+        "Authorization": f"Bearer {settings.moysklad_token}",
+        "Accept-Encoding": "gzip",
+        "User-Agent": "bot_kot/1.0",
+    }
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
     request = urllib.request.Request(
         url,
-        headers={
-            "Authorization": f"Bearer {settings.moysklad_token}",
-            "Accept-Encoding": "gzip",
-            "User-Agent": "bot_kot/1.0",
-        },
+        data=payload,
+        headers=headers,
+        method=method,
     )
 
     for attempt in range(3):
@@ -40,9 +50,13 @@ def request_json(path, params=None):
                 body = response.read()
                 if response.headers.get("Content-Encoding", "").lower() == "gzip":
                     body = gzip.decompress(body)
-                return json.loads(body.decode("utf-8"))
+                return json.loads(body.decode("utf-8")) if body else {}
         except urllib.error.HTTPError as error:
-            if error.code in (429, 500, 502, 503, 504) and attempt < 2:
+            if (
+                method == "GET"
+                and error.code in (429, 500, 502, 503, 504)
+                and attempt < 2
+            ):
                 retry_after = error.headers.get("Retry-After", "1")
                 try:
                     delay = min(max(float(retry_after), 1.0), 5.0)
@@ -50,12 +64,18 @@ def request_json(path, params=None):
                     delay = 1.0
                 time.sleep(delay)
                 continue
-            raise MoySkladError(f"МойСклад вернул HTTP {error.code}") from None
+            raise MoySkladError(
+                f"МойСклад вернул HTTP {error.code}",
+                retryable=error.code == 429 or error.code >= 500,
+            ) from None
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
-            if attempt < 2:
+            if method == "GET" and attempt < 2:
                 time.sleep(attempt + 1)
                 continue
-            raise MoySkladError("Не удалось получить ответ от МойСклад") from None
+            raise MoySkladError(
+                "Не удалось получить ответ от МойСклад",
+                retryable=True,
+            ) from None
 
     raise MoySkladError("Не удалось получить ответ от МойСклад")
 

@@ -10,6 +10,7 @@ from aiogram.types import (
 
 from catalog_data import CATEGORIES
 from database.repositories.cart import add_cart_item, get_cart_quantities
+from database.repositories.orders import get_pending_reservation_order
 from keyboards.catalog import generation_catalog_keyboard, generation_products_keyboard
 from services.chat_screens import edit_screen, send_screen
 from services.moysklad_client import MoySkladError
@@ -79,6 +80,13 @@ async def products_page(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("cart:add:"))
 async def add_product_to_cart(callback: CallbackQuery):
+    if await get_pending_reservation_order(callback.from_user.id) is not None:
+        await callback.answer(
+            "Оформление уже начато. Повторите кнопку «Оформить заказ».",
+            show_alert=True,
+        )
+        return
+
     parts = (callback.data or "").split(":")
     category_key = None
     page = 0

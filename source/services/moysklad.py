@@ -118,6 +118,9 @@ def _load_catalog_snapshot():
                     (item.get("name") or "Без названия").split()
                 ),
                 "sku": sku,
+                "moysklad_meta_href": (item.get("meta") or {}).get("href"),
+                "moysklad_meta_type": (item.get("meta") or {}).get("type"),
+                "moysklad_store_id": store["id"],
                 "price": quote.amount,
                 "price_source": quote.source,
                 "moysklad_stock": free_stock,
@@ -136,7 +139,7 @@ def _load_catalog_snapshot():
     return result
 
 
-async def refresh_catalog_cache():
+async def refresh_catalog_cache(*, force=False, allow_stale=True):
     global _catalog_cache, _catalog_cache_at
 
     if not settings.moysklad_token:
@@ -145,7 +148,8 @@ async def refresh_catalog_cache():
     async with _catalog_lock:
         now = time.monotonic()
         if (
-            _catalog_cache is not None
+            not force
+            and _catalog_cache is not None
             and now - _catalog_cache_at < settings.catalog_cache_ttl_seconds
         ):
             return _catalog_cache
@@ -154,7 +158,8 @@ async def refresh_catalog_cache():
         except MoySkladError:
             now = time.monotonic()
             if (
-                _catalog_cache is not None
+                allow_stale
+                and _catalog_cache is not None
                 and now - _catalog_cache_at < settings.stale_catalog_cache_ttl_seconds
             ):
                 return _catalog_cache
@@ -230,6 +235,16 @@ async def get_category_products(category_key):
 
 async def get_catalog_products_by_sku():
     snapshot = await _get_catalog_snapshot()
+    return {
+        product["sku"]: product
+        for products in snapshot.values()
+        for product in products
+    }
+
+
+async def get_fresh_catalog_products_by_sku():
+    """Refresh the stock snapshot without falling back to stale data."""
+    snapshot = await refresh_catalog_cache(force=True, allow_stale=False)
     return {
         product["sku"]: product
         for products in snapshot.values()

@@ -40,5 +40,9 @@ def generation_cart_keyboard(items, page, total, page_size):
     if navigation:
         rows.append(navigation)
 
+    if total > 0:
+        rows.append(
+            [InlineKeyboardButton(text="Оформить заказ", callback_data="cart:checkout")]
+        )
     rows.append([InlineKeyboardButton(text="⬅ В каталог", callback_data="catalog")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
