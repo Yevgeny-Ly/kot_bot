@@ -201,3 +201,12 @@ class PriceCatalog:
                     amount = self._single_price(prices)
                     return PriceQuote(amount, "Эталон") if amount is not None else None
         return None
+
+
+def format_price(value: Decimal) -> str:
+    normalized = value.normalize()
+    if normalized == normalized.to_integral_value():
+        formatted = f"{int(normalized):,}".replace(",", " ")
+    else:
+        formatted = f"{normalized:,.2f}".replace(",", " ").replace(".", ",")
+    return f"{formatted} ₽"

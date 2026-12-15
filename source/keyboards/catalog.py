@@ -15,7 +15,24 @@ def generation_catalog_keyboard(category_keys):
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def generation_products_keyboard(category_key, page, total, page_size):
+def generation_products_keyboard(category_key, page, total, page_size, products):
+    rows = []
+    for product in products:
+        sku = product.get("sku")
+        if not sku:
+            continue
+        label = f"➕ {product['name']}"
+        if len(label) > 64:
+            label = label[:63] + "…"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=label,
+                    callback_data=f"cart:add:{sku}",
+                )
+            ]
+        )
+
     last_page = max((total - 1) // page_size, 0)
     navigation = []
 
@@ -34,7 +51,9 @@ def generation_products_keyboard(category_key, page, total, page_size):
             )
         )
 
-    rows = [navigation] if navigation else []
+    if navigation:
+        rows.append(navigation)
+    rows.append([InlineKeyboardButton(text="🛒 Корзина", callback_data="cart:view")])
     rows.append(
         [InlineKeyboardButton(text="⬅ Назад", callback_data="catalog")]
     )

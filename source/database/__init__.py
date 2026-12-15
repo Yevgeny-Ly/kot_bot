@@ -2,6 +2,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from settings import settings
 from .models.user import User
 from .models.chat_message import ChatMessage
+from .models.cart_item import CartItem
 engine = create_async_engine(
     url=f"sqlite+aiosqlite:///{settings.database_path}"
 )

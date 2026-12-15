@@ -13,6 +13,7 @@ from keyboards.catalog import generation_catalog_keyboard, generation_products_k
 from services.chat_screens import edit_screen, send_screen
 from services.moysklad_client import MoySkladError
 from services.moysklad import get_available_categories, get_category_products
+from services.pricing import format_price
 from settings import settings
 
 
@@ -71,15 +72,6 @@ async def products_page(callback: CallbackQuery):
     await show_catalog_page(callback, key, page)
 
 
-def format_price(value):
-    normalized = value.normalize()
-    if normalized == normalized.to_integral_value():
-        formatted = f"{int(normalized):,}".replace(",", " ")
-    else:
-        formatted = f"{normalized:,.2f}".replace(",", " ").replace(".", ",")
-    return f"{formatted} ₽"
-
-
 async def show_catalog_page(callback: CallbackQuery, category_key: str, page: int):
     category = CATEGORIES[category_key]
     await callback.answer()
@@ -109,6 +101,12 @@ async def show_catalog_page(callback: CallbackQuery, category_key: str, page: in
     await edit_screen(
         callback.message,
         text,
-        generation_products_keyboard(category_key, page, total, settings.products_per_page),
+        generation_products_keyboard(
+            category_key,
+            page,
+            total,
+            settings.products_per_page,
+            visible,
+        ),
         callback.from_user.id,
     )

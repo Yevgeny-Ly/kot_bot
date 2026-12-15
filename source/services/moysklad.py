@@ -226,3 +226,12 @@ async def get_category_products(category_key):
         return []
     snapshot = await _get_catalog_snapshot()
     return list(snapshot.get(category_key, []))
+
+
+async def get_catalog_products_by_sku():
+    snapshot = await _get_catalog_snapshot()
+    return {
+        product["sku"]: product
+        for products in snapshot.values()
+        for product in products
+    }
