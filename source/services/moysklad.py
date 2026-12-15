@@ -3,7 +3,7 @@ import logging
 import time
 from decimal import Decimal, InvalidOperation
 
-from catalog_data import CATEGORIES
+from catalog_data import CATEGORIES, category_for_folder_path
 from settings import settings
 from services.moysklad_client import MoySkladError, get_all_rows, get_rows
 from services.pricing import PriceCatalog
@@ -75,7 +75,7 @@ def _load_catalog_snapshot():
         if item.get("archived", False):
             continue
         sku = (item.get("article") or "").strip()
-        if sku not in prices.egor_skus:
+        if not sku:
             continue
         if sku in assortment_by_sku:
             duplicate_skus.add(sku)
@@ -92,7 +92,7 @@ def _load_catalog_snapshot():
         folder_id = folder_href.rstrip("/").rsplit("/", 1)[-1]
         path = folder_paths.get(folder_id)
         item_id = str(item.get("id") or "")
-        if not path or not item_id:
+        if not item_id:
             continue
         free_stock = stock_by_id.get(item_id, Decimal(0))
         egor_stock = Decimal(
@@ -102,23 +102,10 @@ def _load_catalog_snapshot():
         if available_stock <= 0:
             continue
 
-        category_key = next(
-            (
-                key
-                for key, category in CATEGORIES.items()
-                if any(
-                    path == target
-                    or (
-                        category.include_descendants
-                        and path.startswith(target + "/")
-                    )
-                    for target in category.folder_paths
-                )
-            ),
-            None,
-        )
-        if category_key is None:
-            continue
+        category_key, new_category = category_for_folder_path(path)
+        if new_category is not None:
+            CATEGORIES.setdefault(category_key, new_category)
+        result.setdefault(category_key, [])
 
         quote = prices.get_quote(sku)
         if quote is None:
