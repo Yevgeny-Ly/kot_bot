@@ -1,5 +1,6 @@
 import unittest
 import sys
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ from catalog_data import CATEGORIES
 from database.models import BaseModel
 from keyboards.catalog import generation_catalog_keyboard
 from services import moysklad
+from services.pricing import PriceCatalog
 
 
 class CatalogTests(unittest.TestCase):
@@ -28,27 +30,76 @@ class CatalogTests(unittest.TestCase):
         stock = [
             {"assortmentId": "p1", "freeStock": 2},
             {"assortmentId": "p2", "freeStock": 0},
+            {"assortmentId": "p3", "freeStock": 0},
         ]
         assortment = [
             {
                 "id": "p1",
+                "article": "KOT-0001",
                 "name": "iPhone 17",
                 "productFolder": {"meta": {"href": "https://example/folder/apple"}},
             },
             {
                 "id": "p2",
-                "name": "No stock",
+                "article": "KOT-0002",
+                "name": "Xiaomi with Egor stock",
+                "productFolder": {"meta": {"href": "https://example/folder/xiaomi"}},
+            },
+            {
+                "id": "p3",
+                "article": "KOT-0003",
+                "name": "Missing price",
                 "productFolder": {"meta": {"href": "https://example/folder/xiaomi"}},
             },
         ]
-        with patch.object(moysklad, "get_all_rows", side_effect=[stores, folders]), patch.object(
-            moysklad, "get_rows", side_effect=[stock, assortment]
+        prices = PriceCatalog(
+            egor_rows=[
+                {"sku": "KOT-0001", "market": "rst", "price": "1000", "egor_stock": "3"},
+                {"sku": "KOT-0002", "market": "eu", "price": "2000", "egor_stock": "10"},
+                {"sku": "KOT-0003", "market": "eu", "price": "", "egor_stock": "5"},
+            ],
+            etalon_rows=[],
+        )
+        with (
+            patch.object(
+                moysklad,
+                "get_all_rows",
+                side_effect=[stores, folders, assortment],
+            ),
+            patch.object(moysklad, "get_rows", return_value=stock),
+            patch.object(moysklad.PriceCatalog, "load", return_value=prices),
         ):
             snapshot = moysklad._load_catalog_snapshot()
 
         self.assertEqual([item["name"] for item in snapshot["iphone"]], ["iPhone 17"])
-        self.assertEqual(snapshot["iphone"][0]["free_stock"], 2)
-        self.assertEqual(snapshot["xiaomi"], [])
+        self.assertEqual(snapshot["iphone"][0]["moysklad_stock"], 2)
+        self.assertEqual(snapshot["iphone"][0]["egor_stock"], 3)
+        self.assertEqual(snapshot["iphone"][0]["available_stock"], 5)
+        self.assertEqual(snapshot["iphone"][0]["price"], Decimal("1000"))
+        self.assertEqual([item["name"] for item in snapshot["xiaomi"]], ["Xiaomi with Egor stock"])
+        self.assertEqual(snapshot["xiaomi"][0]["moysklad_stock"], 0)
+        self.assertEqual(snapshot["xiaomi"][0]["egor_stock"], 10)
+
+    def test_price_priority_and_market_fallback(self):
+        prices = PriceCatalog(
+            egor_rows=[
+                {"sku": "KOT-0001", "market": "rst", "price": "100", "egor_stock": "10"},
+                {"sku": "KOT-0002", "market": "rst", "price": "", "egor_stock": "0"},
+                {"sku": "KOT-0003", "market": "🇨🇳", "price": "", "egor_stock": "0"},
+            ],
+            etalon_rows=[
+                {"sku": "KOT-0001", "market": "rst", "price": "90"},
+                {"sku": "KOT-0002", "market": "eu", "price": "200"},
+                {"sku": "KOT-0002", "market": "rst", "price": "300"},
+                {"sku": "KOT-0003", "market": "eu", "price": "400"},
+            ],
+        )
+
+        self.assertEqual(prices.get_quote("KOT-0001").amount, Decimal("100"))
+        self.assertEqual(prices.get_quote("KOT-0001").source, "Егор")
+        self.assertEqual(prices.get_quote("KOT-0002").amount, Decimal("300"))
+        self.assertEqual(prices.get_quote("KOT-0002").source, "Эталон")
+        self.assertEqual(prices.get_quote("KOT-0003").amount, Decimal("400"))
 
 
 class RegistrationRepositoryTests(unittest.IsolatedAsyncioTestCase):

@@ -230,3 +230,7 @@ __marimo__/
 
 # SourceCraft is not used by this VPS deployment
 .sourcecraft/
+
+# Local supplier price sources and working exports are not published to GitHub
+/data/prices/
+/outputs/

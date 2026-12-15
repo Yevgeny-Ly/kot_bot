@@ -35,7 +35,7 @@ async def catalog(update: Message | CallbackQuery):
     try:
         category_keys = tuple(key for key in await get_available_categories() if key in CATEGORIES)
     except MoySkladError as error:
-        logger.error("MoySklad catalog request failed (%s)", type(error).__name__)
+        logger.error("Catalog load failed (%s)", type(error).__name__)
         text, markup = "Не удалось получить каталог. Попробуйте открыть его позже.", None
     else:
         if category_keys:
@@ -71,8 +71,13 @@ async def products_page(callback: CallbackQuery):
     await show_catalog_page(callback, key, page)
 
 
-def format_stock(value):
-    return format(value.normalize(), "f").replace(".", ",")
+def format_price(value):
+    normalized = value.normalize()
+    if normalized == normalized.to_integral_value():
+        formatted = f"{int(normalized):,}".replace(",", " ")
+    else:
+        formatted = f"{normalized:,.2f}".replace(",", " ").replace(".", ",")
+    return f"{formatted} ₽"
 
 
 async def show_catalog_page(callback: CallbackQuery, category_key: str, page: int):
@@ -81,7 +86,7 @@ async def show_catalog_page(callback: CallbackQuery, category_key: str, page: in
     try:
         products = await get_category_products(category_key)
     except MoySkladError as error:
-        logger.error("MoySklad catalog request failed (%s)", type(error).__name__)
+        logger.error("Catalog load failed (%s)", type(error).__name__)
         await edit_screen(
             callback.message,
             "Не удалось получить каталог. Попробуйте открыть категорию позже.",
@@ -96,7 +101,7 @@ async def show_catalog_page(callback: CallbackQuery, category_key: str, page: in
     start = page * settings.products_per_page
     visible = products[start : start + settings.products_per_page]
     if visible:
-        lines = [f"• {item['name']} — {format_stock(item['free_stock'])} шт." for item in visible]
+        lines = [f"• {item['name']} — {format_price(item['price'])}" for item in visible]
         footer = f"\n\nСтраница {page + 1} из {page_count}." if page_count > 1 else ""
         text = f"📦 {category.title}\n\n" + "\n".join(lines) + footer
     else:

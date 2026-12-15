@@ -6,9 +6,7 @@ from decimal import Decimal, InvalidOperation
 from catalog_data import CATEGORIES
 from settings import settings
 from services.moysklad_client import MoySkladError, get_all_rows, get_rows
-
-
-PAGE_SIZE = settings.moysklad_page_size
+from services.pricing import PriceCatalog
 
 
 _catalog_cache = None
@@ -32,6 +30,7 @@ def _stock_value(value):
 
 
 def _load_catalog_snapshot():
+    prices = PriceCatalog.load(settings.price_data_directory)
     stores = get_all_rows("entity/store")
     store = next(
         (
@@ -66,23 +65,28 @@ def _load_catalog_snapshot():
         if item.get("assortmentId")
     }
 
-    assortment = []
-    assortment_ids = list(stock_by_id)
-    for start in range(0, len(assortment_ids), settings.moysklad_id_batch_size):
-        id_batch = assortment_ids[start : start + settings.moysklad_id_batch_size]
-        filters = ";".join(f"id={item_id}" for item_id in id_batch)
-        assortment.extend(
-            get_rows(
-                "entity/assortment",
-                {"filter": filters, "limit": PAGE_SIZE},
-            )
-        )
+    assortment = get_all_rows("entity/assortment")
 
     result = {key: [] for key in CATEGORIES}
+    without_price = 0
+    assortment_by_sku = {}
+    duplicate_skus = set()
     for item in assortment:
         if item.get("archived", False):
             continue
+        sku = (item.get("article") or "").strip()
+        if sku not in prices.egor_skus:
+            continue
+        if sku in assortment_by_sku:
+            duplicate_skus.add(sku)
+            continue
+        assortment_by_sku[sku] = item
 
+    for sku in duplicate_skus:
+        assortment_by_sku.pop(sku, None)
+        logger.warning("Duplicate MoySklad assortment rows for SKU %s", sku)
+
+    for sku, item in assortment_by_sku.items():
         product_folder = item.get("productFolder") or {}
         folder_href = (product_folder.get("meta") or {}).get("href", "")
         folder_id = folder_href.rstrip("/").rsplit("/", 1)[-1]
@@ -91,28 +95,54 @@ def _load_catalog_snapshot():
         if not path or not item_id:
             continue
         free_stock = stock_by_id.get(item_id, Decimal(0))
-        if free_stock <= 0:
+        egor_stock = Decimal(
+            prices.get_egor_stock(sku, settings.egor_external_stock_limit)
+        )
+        available_stock = free_stock + egor_stock
+        if available_stock <= 0:
             continue
 
-        for category_key, category in CATEGORIES.items():
-            matches = any(
-                path == target
-                or (
-                    category.include_descendants
-                    and path.startswith(target + "/")
+        category_key = next(
+            (
+                key
+                for key, category in CATEGORIES.items()
+                if any(
+                    path == target
+                    or (
+                        category.include_descendants
+                        and path.startswith(target + "/")
+                    )
+                    for target in category.folder_paths
                 )
-                for target in category.folder_paths
-            )
-            if matches:
-                result[category_key].append(
-                    {
-                        "name": " ".join(
-                            (item.get("name") or "Без названия").split()
-                        ),
-                        "free_stock": free_stock,
-                    }
-                )
-                break
+            ),
+            None,
+        )
+        if category_key is None:
+            continue
+
+        quote = prices.get_quote(sku)
+        if quote is None:
+            without_price += 1
+            continue
+
+        result[category_key].append(
+            {
+                "name": " ".join(
+                    (item.get("name") or "Без названия").split()
+                ),
+                "sku": sku,
+                "price": quote.amount,
+                "price_source": quote.source,
+                "moysklad_stock": free_stock,
+                "egor_stock": egor_stock,
+                "available_stock": available_stock,
+            }
+        )
+
+    if without_price:
+        logger.warning(
+            "Skipped %s MoySklad products without a safe price", without_price
+        )
 
     for products in result.values():
         products.sort(key=lambda product: product["name"].casefold())
@@ -160,10 +190,10 @@ def _log_refresh_error(task):
     try:
         task.result()
     except MoySkladError as error:
-        logger.warning("Background MoySklad catalog refresh failed (%s)", str(error))
+        logger.warning("Background catalog refresh failed (%s)", str(error))
     except Exception as error:
         logger.warning(
-            "Background MoySklad catalog refresh failed (%s)", type(error).__name__
+            "Background catalog refresh failed (%s)", type(error).__name__
         )
 
 
@@ -172,10 +202,10 @@ async def warm_catalog_cache():
     try:
         await refresh_catalog_cache()
     except MoySkladError as error:
-        logger.warning("Initial MoySklad catalog load failed (%s)", str(error))
+        logger.warning("Initial catalog load failed (%s)", str(error))
     except Exception as error:
         logger.warning(
-            "Initial MoySklad catalog load failed (%s)", type(error).__name__
+            "Initial catalog load failed (%s)", type(error).__name__
         )
 
 

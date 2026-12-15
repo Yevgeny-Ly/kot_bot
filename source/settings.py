@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -13,11 +14,16 @@ class Settings:
     stale_catalog_cache_ttl_seconds: int = 15 * 60
     moysklad_request_timeout_seconds: int = 20
     moysklad_page_size: int = 1000
-    moysklad_id_batch_size: int = 25
+    price_data_directory: str = ""
+    egor_external_stock_limit: int = 10
 
 
 settings = Settings(
     bot_token=os.getenv("BOT_TOKEN", "").strip(),
     moysklad_token=os.getenv("MOYSKLAD_TOKEN", "").strip(),
     database_path=os.getenv("DB_PATH", "/tmp/kot_opt.db"),
+    price_data_directory=(
+        os.getenv("PRICE_DATA_DIR", "").strip()
+        or str(Path(__file__).resolve().parents[1] / "data" / "prices")
+    ),
 )
