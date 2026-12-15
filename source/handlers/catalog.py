@@ -9,10 +9,15 @@ from aiogram.types import (
 )
 
 from catalog_data import CATEGORIES
+from database.repositories.cart import add_cart_item, get_cart_quantities
 from keyboards.catalog import generation_catalog_keyboard, generation_products_keyboard
 from services.chat_screens import edit_screen, send_screen
 from services.moysklad_client import MoySkladError
-from services.moysklad import get_available_categories, get_category_products
+from services.moysklad import (
+    get_available_categories,
+    get_catalog_products_by_sku,
+    get_category_products,
+)
 from services.pricing import format_price
 from settings import settings
 
@@ -72,9 +77,71 @@ async def products_page(callback: CallbackQuery):
     await show_catalog_page(callback, key, page)
 
 
-async def show_catalog_page(callback: CallbackQuery, category_key: str, page: int):
+@router.callback_query(F.data.startswith("cart:add:"))
+async def add_product_to_cart(callback: CallbackQuery):
+    parts = (callback.data or "").split(":")
+    category_key = None
+    page = 0
+    if len(parts) == 5:
+        _, _, category_key, page_text, sku = parts
+        try:
+            page = max(int(page_text), 0)
+        except ValueError:
+            await callback.answer("Не удалось добавить товар.", show_alert=True)
+            return
+    elif len(parts) == 3:
+        _, _, sku = parts
+    else:
+        await callback.answer("Не удалось добавить товар.", show_alert=True)
+        return
+
+    if category_key is not None and category_key not in CATEGORIES:
+        await callback.answer("Категория каталога устарела. Откройте её снова.", show_alert=True)
+        return
+
+    try:
+        if category_key is None:
+            product = (await get_catalog_products_by_sku()).get(sku)
+        else:
+            products = await get_category_products(category_key)
+            product = next((item for item in products if item["sku"] == sku), None)
+    except MoySkladError as error:
+        logger.error("Catalog load failed (%s)", type(error).__name__)
+        await callback.answer("Не удалось проверить товар. Попробуйте позже.", show_alert=True)
+        return
+
+    if product is None:
+        await callback.answer("Товар больше недоступен в каталоге.", show_alert=True)
+        return
+
+    quantity = await add_cart_item(
+        callback.from_user.id,
+        sku,
+        product["name"],
+        product["price"],
+    )
+    await callback.answer(
+        f"В корзине {quantity} шт. — {product['name']}"[:200]
+    )
+    if category_key is not None and callback.message is not None:
+        await show_catalog_page(
+            callback,
+            category_key,
+            page,
+            answer_callback=False,
+        )
+
+
+async def show_catalog_page(
+    callback: CallbackQuery,
+    category_key: str,
+    page: int,
+    *,
+    answer_callback: bool = True,
+):
     category = CATEGORIES[category_key]
-    await callback.answer()
+    if answer_callback:
+        await callback.answer()
     try:
         products = await get_category_products(category_key)
     except MoySkladError as error:
@@ -92,6 +159,11 @@ async def show_catalog_page(callback: CallbackQuery, category_key: str, page: in
     page = min(page, page_count - 1)
     start = page * settings.products_per_page
     visible = products[start : start + settings.products_per_page]
+    try:
+        cart_quantities = await get_cart_quantities(callback.from_user.id)
+    except Exception as error:
+        logger.warning("Could not load cart quantities (%s)", type(error).__name__)
+        cart_quantities = {}
     if visible:
         lines = [f"• {item['name']} — {format_price(item['price'])}" for item in visible]
         footer = f"\n\nСтраница {page + 1} из {page_count}." if page_count > 1 else ""
@@ -107,6 +179,7 @@ async def show_catalog_page(callback: CallbackQuery, category_key: str, page: in
             total,
             settings.products_per_page,
             visible,
+            cart_quantities,
         ),
         callback.from_user.id,
     )

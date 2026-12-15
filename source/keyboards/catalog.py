@@ -15,20 +15,26 @@ def generation_catalog_keyboard(category_keys):
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def generation_products_keyboard(category_key, page, total, page_size, products):
+def generation_products_keyboard(
+    category_key, page, total, page_size, products, cart_quantities=None
+):
+    cart_quantities = cart_quantities or {}
     rows = []
     for product in products:
         sku = product.get("sku")
         if not sku:
             continue
-        label = f"➕ {product['name']}"
+        quantity = cart_quantities.get(sku, 0)
+        prefix = f"➕ {quantity} шт. в корзине · " if quantity else "➕ "
+        name = product["name"]
+        label = prefix + name
         if len(label) > 64:
-            label = label[:63] + "…"
+            label = prefix + name[: 64 - len(prefix) - 1] + "…"
         rows.append(
             [
                 InlineKeyboardButton(
                     text=label,
-                    callback_data=f"cart:add:{sku}",
+                    callback_data=f"cart:add:{category_key}:{page}:{sku}",
                 )
             ]
         )

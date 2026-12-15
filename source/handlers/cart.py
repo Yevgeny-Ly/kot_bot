@@ -5,7 +5,6 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from database.repositories.cart import (
-    add_cart_item,
     change_cart_quantity,
     list_cart_items,
     remove_cart_item,
@@ -118,25 +117,6 @@ async def cart_action(callback: CallbackQuery):
 
     action, value = parts[1], parts[2]
     telegram_id = callback.from_user.id
-
-    if action == "add":
-        try:
-            product = (await get_catalog_products_by_sku()).get(value)
-        except MoySkladError as error:
-            logger.warning("Could not add product to cart (%s)", type(error).__name__)
-            await callback.answer("Не удалось проверить товар. Попробуйте позже.", show_alert=True)
-            return
-        if product is None:
-            await callback.answer("Товар больше недоступен в каталоге.", show_alert=True)
-            return
-        await add_cart_item(
-            telegram_id,
-            value,
-            product["name"],
-            product["price"],
-        )
-        await callback.answer("Добавлено в корзину")
-        return
 
     if action == "page":
         try:

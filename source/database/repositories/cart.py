@@ -15,6 +15,16 @@ async def list_cart_items(telegram_id: int):
         return list(result.all())
 
 
+async def get_cart_quantities(telegram_id: int):
+    async with session_maker() as session:
+        result = await session.execute(
+            select(CartItem.sku, CartItem.quantity).where(
+                CartItem.telegram_id == telegram_id
+            )
+        )
+        return dict(result.all())
+
+
 async def add_cart_item(
     telegram_id: int,
     sku: str,
@@ -38,7 +48,14 @@ async def add_cart_item(
     )
     async with session_maker() as session:
         await session.execute(statement)
+        quantity = await session.scalar(
+            select(CartItem.quantity).where(
+                CartItem.telegram_id == telegram_id,
+                CartItem.sku == sku,
+            )
+        )
         await session.commit()
+        return quantity
 
 
 async def change_cart_quantity(telegram_id: int, sku: str, change: int):
