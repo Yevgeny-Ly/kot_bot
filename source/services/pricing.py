@@ -95,14 +95,15 @@ def _market(value, *, source):
 
 
 class PriceCatalog:
-    """Resolves a SKU price: Egor first, then Etalon for the Egor market."""
+    """Resolves prices in priority order: Egor, Etalon, then manual fallback."""
 
-    def __init__(self, egor_rows, etalon_rows):
+    def __init__(self, egor_rows, etalon_rows, manual_rows=()):
         self._egor_by_sku = defaultdict(list)
         self._egor_skus = set()
         self._egor_stock_by_sku = defaultdict(set)
         self._market_by_sku = defaultdict(set)
         self._etalon_by_sku_market = defaultdict(list)
+        self._manual_by_sku_market = defaultdict(list)
         self._conflicted_egor = set()
 
         for row in egor_rows:
@@ -132,6 +133,21 @@ class PriceCatalog:
             if price is not None and market not in ("unknown", "kz"):
                 self._etalon_by_sku_market[(sku, market, match_type)].append(price)
 
+        for index, row in enumerate(manual_rows, start=2):
+            sku = (row.get("sku") or "").strip()
+            if not sku:
+                continue
+            market = _market(row.get("market"), source="manual")
+            if market not in {"eu", "rst", "both"}:
+                raise PriceDataError(
+                    f"В файле manual_prices.csv некорректный регион в строке {index}"
+                )
+            price = _parse_price(
+                row.get("price"), "manual_prices.csv", row.get("_row", index)
+            )
+            if price is not None:
+                self._manual_by_sku_market[(sku, market)].append(price)
+
         for sku, prices in self._egor_by_sku.items():
             if len(set(prices)) > 1:
                 self._conflicted_egor.add(sku)
@@ -155,11 +171,19 @@ class PriceCatalog:
             {"sku", "market", "price", "egor_stock"},
         )
         etalon_rows = _read_rows(etalon_path)
+        manual_path = directory / "manual_prices.csv"
+        manual_rows = (
+            _read_rows(manual_path)
+            if manual_path.is_file()
+            else []
+        )
         for index, row in enumerate(egor_rows, start=2):
             row["_row"] = index
         for index, row in enumerate(etalon_rows, start=2):
             row["_row"] = index
-        return cls(egor_rows, etalon_rows)
+        for index, row in enumerate(manual_rows, start=2):
+            row["_row"] = index
+        return cls(egor_rows, etalon_rows, manual_rows)
 
     @staticmethod
     def _single_price(prices):
@@ -199,7 +223,17 @@ class PriceCatalog:
                 )
                 if prices:
                     amount = self._single_price(prices)
-                    return PriceQuote(amount, "Эталон") if amount is not None else None
+                    if amount is not None:
+                        return PriceQuote(amount, "Эталон")
+        for market in (target_market, "both"):
+            prices = self._manual_by_sku_market.get((sku, market), [])
+            if prices:
+                amount = self._single_price(prices)
+                return (
+                    PriceQuote(amount, "Ручная цена")
+                    if amount is not None
+                    else None
+                )
         return None
 
 
