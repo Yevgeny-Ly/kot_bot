@@ -9,7 +9,11 @@ from aiogram.types import (
 )
 
 from catalog_data import CATEGORIES
-from database.repositories.cart import add_cart_item, get_cart_quantities
+from database.repositories.cart import (
+    add_cart_item,
+    change_cart_quantity,
+    get_cart_quantities,
+)
 from database.repositories.orders import get_pending_reservation_order
 from keyboards.catalog import generation_catalog_keyboard, generation_products_keyboard
 from services.chat_screens import edit_screen, send_screen
@@ -140,6 +144,60 @@ async def add_product_to_cart(callback: CallbackQuery):
         )
 
 
+@router.callback_query(F.data.startswith("cart:decrease:"))
+async def decrease_catalog_product(callback: CallbackQuery):
+    parts = (callback.data or "").split(":")
+    if len(parts) != 5:
+        await callback.answer("Не удалось изменить количество.", show_alert=True)
+        return
+    _, _, category_key, page_text, sku = parts
+    if not sku or category_key not in CATEGORIES:
+        await callback.answer("Каталог устарел. Откройте его снова.", show_alert=True)
+        return
+    try:
+        page = max(int(page_text), 0)
+    except ValueError:
+        await callback.answer("Не удалось открыть эту страницу.", show_alert=True)
+        return
+    if await get_pending_reservation_order(callback.from_user.id) is not None:
+        await callback.answer(
+            "Оформление уже начато. Повторите кнопку «Оформить заказ».",
+            show_alert=True,
+        )
+        return
+    changed = await change_cart_quantity(callback.from_user.id, sku, -1)
+    if not changed:
+        await callback.answer("Этой позиции пока нет в корзине.")
+        return
+    await callback.answer()
+    if callback.message is not None:
+        await show_catalog_page(
+            callback,
+            category_key,
+            page,
+            answer_callback=False,
+        )
+
+
+@router.callback_query(F.data.startswith("catalog:info:"))
+async def catalog_product_info(callback: CallbackQuery):
+    sku = (callback.data or "").split(":")[-1]
+    try:
+        product = (await get_catalog_products_by_sku()).get(sku)
+    except MoySkladError as error:
+        logger.error("Catalog info lookup failed (%s)", type(error).__name__)
+        await callback.answer("Не удалось обновить информацию о товаре.", show_alert=True)
+        return
+    if product is None:
+        await callback.answer("Товар больше недоступен в каталоге.", show_alert=True)
+        return
+    quantities = await get_cart_quantities(callback.from_user.id)
+    quantity = quantities.get(sku, 0)
+    await callback.answer(
+        f"{product['name']} — {format_price(product['price'])}; в корзине: {quantity} шт."[:200]
+    )
+
+
 async def show_catalog_page(
     callback: CallbackQuery,
     category_key: str,
@@ -163,20 +221,20 @@ async def show_catalog_page(
         return
 
     total = len(products)
-    page_count = max((total + settings.products_per_page - 1) // settings.products_per_page, 1)
+    page_size = settings.catalog_products_per_page
+    page_count = max((total + page_size - 1) // page_size, 1)
     page = min(page, page_count - 1)
-    start = page * settings.products_per_page
-    visible = products[start : start + settings.products_per_page]
+    start = page * page_size
+    visible = products[start : start + page_size]
     try:
         cart_quantities = await get_cart_quantities(callback.from_user.id)
     except Exception as error:
         logger.warning("Could not load cart quantities (%s)", type(error).__name__)
         cart_quantities = {}
-    if visible:
-        lines = [f"• {item['name']} — {format_price(item['price'])}" for item in visible]
-        footer = f"\n\nСтраница {page + 1} из {page_count}." if page_count > 1 else ""
-        text = f"📦 {category.title}\n\n" + "\n".join(lines) + footer
-    else:
+    text = f"📦 {category.title}\nНажимайте − и + рядом с товаром, чтобы изменить количество."
+    if page_count > 1:
+        text += f"\nСтраница {page + 1} из {page_count}."
+    if not visible:
         text = f"📦 {category.title}\nВ этой категории сейчас нет товаров в наличии."
     await edit_screen(
         callback.message,
@@ -185,7 +243,7 @@ async def show_catalog_page(
             category_key,
             page,
             total,
-            settings.products_per_page,
+            page_size,
             visible,
             cart_quantities,
         ),

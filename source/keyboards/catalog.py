@@ -1,5 +1,6 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from catalog_data import CATEGORIES
+from services.pricing import format_price
 
 
 def generation_catalog_keyboard(category_keys):
@@ -25,19 +26,27 @@ def generation_products_keyboard(
         if not sku:
             continue
         quantity = cart_quantities.get(sku, 0)
-        prefix = f"➕ {quantity} шт. в корзине · " if quantity else "➕ "
         name = product["name"]
-        label = prefix + name
-        if len(label) > 64:
-            label = prefix + name[: 64 - len(prefix) - 1] + "…"
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=label,
-                    callback_data=f"cart:add:{category_key}:{page}:{sku}",
-                )
-            ]
-        )
+        price = product["price"]
+        quantity_label = f"{quantity} шт." if quantity else "0 шт."
+        middle_label = f"{name} · {format_price(price)} · {quantity_label}"
+        if len(middle_label) > 64:
+            suffix = f" · {quantity_label}"
+            middle_label = name[: 64 - len(suffix) - 1] + "…" + suffix
+        rows.append([
+            InlineKeyboardButton(
+                text="−",
+                callback_data=f"cart:decrease:{category_key}:{page}:{sku}",
+            ),
+            InlineKeyboardButton(
+                text=middle_label,
+                callback_data=f"catalog:info:{sku}",
+            ),
+            InlineKeyboardButton(
+                text="+",
+                callback_data=f"cart:add:{category_key}:{page}:{sku}",
+            ),
+        ])
 
     last_page = max((total - 1) // page_size, 0)
     navigation = []

@@ -14,6 +14,7 @@ class Settings:
     order_end_hour: int = 18
     store_name: str = "Основной склад"
     products_per_page: int = 10
+    catalog_products_per_page: int = 5
     catalog_cache_ttl_seconds: int = 60
     stale_catalog_cache_ttl_seconds: int = 15 * 60
     moysklad_request_timeout_seconds: int = 20
