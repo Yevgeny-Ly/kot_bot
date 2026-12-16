@@ -239,9 +239,9 @@ async def show_catalog_page(
                 continue
             position += 1
             quantity = cart_quantities.get(item["sku"], 0)
+            cart_note = f" · в корзине: {quantity} шт." if quantity else ""
             product_lines.append(
-                f"{position}. {item['name']} — {format_price(item['price'])} "
-                f"· в корзине: {quantity} шт."
+                f"{position}. {item['name']} — {format_price(item['price'])}{cart_note}"
             )
         text = (
             f"📦 {category.title}\n\n"
