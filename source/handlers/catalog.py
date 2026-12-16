@@ -231,11 +231,27 @@ async def show_catalog_page(
     except Exception as error:
         logger.warning("Could not load cart quantities (%s)", type(error).__name__)
         cart_quantities = {}
-    text = f"📦 {category.title}\nНажимайте − и + рядом с товаром, чтобы изменить количество."
+    if visible:
+        product_lines = []
+        position = 0
+        for item in visible:
+            if not item.get("sku"):
+                continue
+            position += 1
+            quantity = cart_quantities.get(item["sku"], 0)
+            product_lines.append(
+                f"{position}. {item['name']} — {format_price(item['price'])} "
+                f"· в корзине: {quantity} шт."
+            )
+        text = (
+            f"📦 {category.title}\n\n"
+            + "\n".join(product_lines)
+            + "\n\nНажимайте − и + в строке с номером товара."
+        )
+    else:
+        text = f"📦 {category.title}\nВ этой категории сейчас нет товаров в наличии."
     if page_count > 1:
         text += f"\nСтраница {page + 1} из {page_count}."
-    if not visible:
-        text = f"📦 {category.title}\nВ этой категории сейчас нет товаров в наличии."
     await edit_screen(
         callback.message,
         text,
