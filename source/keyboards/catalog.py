@@ -30,7 +30,7 @@ def generation_products_keyboard(
         rows.append([
             InlineKeyboardButton(
                 text="−",
-                callback_data=f"cart:decrease:{category_key}:{page}:{sku}",
+                callback_data=f"catalog:decrease:{category_key}:{page}:{sku}",
             ),
             InlineKeyboardButton(
                 text=f"{position} · {quantity} шт.",

@@ -144,7 +144,7 @@ async def add_product_to_cart(callback: CallbackQuery):
         )
 
 
-@router.callback_query(F.data.startswith("cart:decrease:"))
+@router.callback_query(F.data.startswith("catalog:decrease:"))
 async def decrease_catalog_product(callback: CallbackQuery):
     parts = (callback.data or "").split(":")
     if len(parts) != 5:
