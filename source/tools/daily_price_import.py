@@ -1,7 +1,8 @@
 """Build daily bot price CSV files from Egor text and an Etalon XLSX price list.
 
 This utility uses only the Python standard library. It never guesses a SKU:
-unmatched or ambiguous products are written to review.csv and are not published.
+unmatched or ambiguous products are written to review.csv and excluded from
+the published snapshot.
 """
 
 from __future__ import annotations
@@ -211,6 +212,10 @@ def _market_from_egor(value: str) -> str:
 
 
 def _market_from_etalon(value: str) -> str:
+    if "🇷🇺" in value:
+        return "rst"
+    if "🇪🇺" in value:
+        return "eu"
     text = normalize_header(value).replace(" ", "")
     has_eu = "eu" in text or "евро" in text
     has_rst = "рст" in text or "ростест" in text
@@ -283,8 +288,10 @@ class MappingCatalog:
     def __init__(self) -> None:
         self.egor: list[ProductMapping] = []
         self.etalon: list[ProductMapping] = []
+        self.manual_prices: list[dict[str, str]] = []
         self.egor_by_name: dict[str, list[ProductMapping]] = defaultdict(list)
         self.etalon_by_name: dict[str, list[ProductMapping]] = defaultdict(list)
+        self.moysklad_by_sku: dict[str, tuple[str, str]] = {}
 
     @classmethod
     def load(cls, path: Path) -> "MappingCatalog":
@@ -327,7 +334,7 @@ class MappingCatalog:
             {
                 "sku": ("SKU",),
                 "name": ("Наименование позиции",),
-                "market": ("Тип поставки",),
+                "market": ("Маркер рынка", "Тип поставки"),
                 "identifier": ("ID записи",),
                 "match_type": ("Тип сопоставления",),
             },
@@ -352,10 +359,159 @@ class MappingCatalog:
             if key:
                 result.etalon_by_name[key].append(mapping)
 
-        result._load_confirmed_etalon_aliases(sheets.get("Сопоставление", []))
+        crosswalk_rows = sheets.get("Сопоставление")
+        if crosswalk_rows is None:
+            raise ImportErrorMessage(
+                "В таблице SKU нужен лист «Сопоставление» с ID товаров МойСклад"
+            )
+        result._validate_moysklad_sku_assignments(crosswalk_rows)
+        result._load_moysklad_products(crosswalk_rows)
+        result._load_confirmed_etalon_aliases(crosswalk_rows)
+        manual_sheet = sheets.get("Ручная цена")
+        if manual_sheet is None:
+            raise ImportErrorMessage(
+                "В таблице SKU нужен лист «Ручная цена». "
+                "Сначала запустите синхронизацию с МойСклад."
+            )
+        result._load_manual_prices(manual_sheet)
         if not result.egor or not result.etalon:
             raise ImportErrorMessage("В таблице SKU не найдены сопоставленные позиции")
         return result
+
+    @staticmethod
+    def _validate_moysklad_sku_assignments(rows: list[SheetRow]) -> None:
+        if not rows:
+            raise ImportErrorMessage(
+                "Лист «Сопоставление» пуст: добавьте строку заголовков "
+                "и ID товаров МойСклад"
+            )
+        try:
+            header_index, columns = _find_header(
+                rows,
+                {
+                    "sku": ("SKU",),
+                    "moysklad_id": ("ID товара МойСклад",),
+                    "moysklad_name": ("Название товара МойСклад",),
+                },
+            )
+        except ImportErrorMessage as error:
+            raise ImportErrorMessage(
+                "На листе «Сопоставление» нужны колонки SKU, "
+                "ID товара МойСклад и Название товара МойСклад"
+            ) from error
+
+        assignments: dict[str, list[tuple[int, str, str]]] = defaultdict(list)
+        for row in rows[header_index + 1 :]:
+            sku = _get(row, columns, "sku").strip().upper()
+            moysklad_id = _get(row, columns, "moysklad_id")
+            if not sku or not moysklad_id:
+                continue
+            assignments[sku].append(
+                (row.number, moysklad_id, _get(row, columns, "moysklad_name"))
+            )
+
+        conflicts = []
+        for sku, entries in assignments.items():
+            ids = {moysklad_id for _, moysklad_id, _ in entries}
+            if len(ids) < 2:
+                continue
+            details = "; ".join(
+                f"строка {row_number}: {name or 'без названия'} (ID {moysklad_id})"
+                for row_number, moysklad_id, name in entries
+            )
+            conflicts.append(f"{sku}: {details}")
+
+        if conflicts:
+            raise ImportErrorMessage(
+                "Один SKU связан с разными товарами МойСклад в листе "
+                "«Сопоставление». Исправьте дубли перед сборкой прайса:\n- "
+                + "\n- ".join(conflicts)
+            )
+
+    def _load_moysklad_products(self, rows: list[SheetRow]) -> None:
+        header_index, columns = _find_header(
+            rows,
+            {
+                "sku": ("SKU",),
+                "moysklad_id": ("ID товара МойСклад",),
+                "moysklad_name": ("Название товара МойСклад",),
+            },
+        )
+        for row in rows[header_index + 1 :]:
+            sku = _get(row, columns, "sku").strip().upper()
+            moysklad_id = _get(row, columns, "moysklad_id")
+            moysklad_name = _get(row, columns, "moysklad_name")
+            if not sku or not moysklad_id:
+                continue
+            previous = self.moysklad_by_sku.get(sku)
+            current = (moysklad_id, moysklad_name)
+            if previous and previous[0] != moysklad_id:
+                raise ImportErrorMessage(
+                    f"SKU {sku} связан с разными ID товаров МойСклад"
+                )
+            self.moysklad_by_sku[sku] = current
+
+    def _load_manual_prices(self, rows: list[SheetRow]) -> None:
+        header_index, columns = _find_header(
+            rows,
+            {
+                "sku": ("SKU",),
+                "moysklad_id": ("ID товара МойСклад",),
+                "moysklad_name": ("Название товара МойСклад",),
+                "market": ("Регион", "Рынок"),
+                "price": ("Цена, ₽", "Цена"),
+            },
+        )
+        seen: dict[tuple[str, str], tuple[str, str]] = {}
+        for row in rows[header_index + 1 :]:
+            sku = _get(row, columns, "sku").strip().upper()
+            raw_price = _get(row, columns, "price")
+            if not sku or not raw_price:
+                continue
+            moysklad_id = _get(row, columns, "moysklad_id")
+            moysklad_name = _get(row, columns, "moysklad_name")
+            product = self.moysklad_by_sku.get(sku)
+            if not product or not moysklad_id or product[0] != moysklad_id:
+                raise ImportErrorMessage(
+                    f"Лист «Ручная цена», строка {row.number}: SKU {sku} "
+                    "не совпадает с ID товара в листе «Сопоставление»"
+                )
+            if product[1] and moysklad_name and product[1] != moysklad_name:
+                raise ImportErrorMessage(
+                    f"Лист «Ручная цена», строка {row.number}: название товара "
+                    "не совпадает с листом «Сопоставление»"
+                )
+            market = _get(row, columns, "market").strip().casefold()
+            if market not in {"eu", "rst", "both", "eu/rst", "rst/eu"}:
+                raise ImportErrorMessage(
+                    f"Лист «Ручная цена», строка {row.number}: укажите регион EU, РСТ или оба"
+                )
+            try:
+                price = _parse_price(raw_price)
+            except ValueError as error:
+                raise ImportErrorMessage(
+                    f"Лист «Ручная цена», строка {row.number}: {error}"
+                ) from None
+            if price is None:
+                continue
+            normalized_market = "both" if market in {"both", "eu/rst", "rst/eu"} else market
+            key = (sku, normalized_market)
+            value = (moysklad_id, _format_price(price))
+            if key in seen and seen[key] != value:
+                raise ImportErrorMessage(
+                    f"Лист «Ручная цена»: для SKU {sku} и рынка "
+                    f"{normalized_market} указаны разные цены или товары"
+                )
+            seen[key] = value
+            self.manual_prices.append(
+                {
+                    "sku": sku,
+                    "market": normalized_market,
+                    "price": _format_price(price),
+                    "name": moysklad_name or product[1],
+                    "moysklad_id": moysklad_id,
+                }
+            )
 
     def _load_confirmed_etalon_aliases(self, rows: list[SheetRow]) -> None:
         if not rows:
@@ -827,7 +983,7 @@ def _csv_rows(
 def _publish(preview_directory: Path, price_directory: Path) -> None:
     price_directory.mkdir(parents=True, exist_ok=True)
     replacements: list[tuple[Path, Path]] = []
-    for filename in ("egor.csv", "etalon.csv"):
+    for filename in ("egor.csv", "etalon.csv", "manual_prices.csv"):
         source = preview_directory / filename
         destination = price_directory / filename
         temporary = destination.with_name(destination.name + ".new")
@@ -881,27 +1037,43 @@ def main() -> int:
         )
         _write_csv(preview_directory / "egor.csv", egor_fields, egor_csv)
         _write_csv(preview_directory / "etalon.csv", etalon_fields, etalon_csv)
+        _write_csv(
+            preview_directory / "manual_prices.csv",
+            ("sku", "market", "price", "name", "moysklad_id"),
+            mapping.manual_prices,
+        )
         review.sort(key=lambda row: (row.source, row.row, row.name, row.status))
+        review_rows = [_review_dict(row) for row in review]
         _write_csv(
             preview_directory / "review.csv",
             REVIEW_FIELDS,
-            [_review_dict(row) for row in review],
+            review_rows,
         )
+        try:
+            from sync_moysklad_mapping import SyncError, write_review_sheet
+
+            write_review_sheet(args.mapping, review_rows)
+        except SyncError as error:
+            raise ImportErrorMessage(str(error)) from None
 
         blocking = [row for row in review if row.blocking]
         print(f"Черновик: {preview_directory}")
         print(f"Егор: {len(egor_csv)} строк; Эталон: {len(etalon_csv)} строк")
-        print(f"Строк в review.csv: {len(review)}; блокируют публикацию: {len(blocking)}")
+        print(
+            f"Строк в review.csv: {len(review)}; не включаются в новые CSV: "
+            f"{len(blocking)}"
+        )
+        print(f"Лист «Проверить» обновлён в {args.mapping}")
         if args.publish:
-            if blocking:
-                print(
-                    "Активные CSV не заменены: сначала разрешите блокирующие строки "
-                    "Егора в review.csv и повторите импорт.",
-                    file=sys.stderr,
-                )
-                return 2
             _publish(preview_directory, PRICE_DIRECTORY)
             print(f"Опубликовано в {PRICE_DIRECTORY}")
+            if blocking:
+                print(
+                    f"В новый снимок не включено {len(blocking)} строк для ручной "
+                    "проверки. Старые строки из предыдущих CSV не сохраняются; "
+                    "SKU и сопоставления остаются в таблице.",
+                    file=sys.stderr,
+                )
         else:
             print("Это черновик; рабочие CSV не изменялись. Для применения добавьте --publish.")
         return 0

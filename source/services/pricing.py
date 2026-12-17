@@ -104,6 +104,7 @@ class PriceCatalog:
         self._market_by_sku = defaultdict(set)
         self._etalon_by_sku_market = defaultdict(list)
         self._manual_by_sku_market = defaultdict(list)
+        self._manual_markets_by_sku = defaultdict(set)
         self._conflicted_egor = set()
 
         for row in egor_rows:
@@ -147,6 +148,7 @@ class PriceCatalog:
             )
             if price is not None:
                 self._manual_by_sku_market[(sku, market)].append(price)
+                self._manual_markets_by_sku[sku].add(market)
 
         for sku, prices in self._egor_by_sku.items():
             if len(set(prices)) > 1:
@@ -215,7 +217,13 @@ class PriceCatalog:
         markets = self._market_by_sku.get(sku, set())
         if len(markets) > 1:
             return None
-        target_market = next(iter(markets), "eu")
+        if markets:
+            target_market = next(iter(markets))
+        else:
+            manual_markets = self._manual_markets_by_sku.get(sku, set())
+            if len(manual_markets) > 1:
+                return None
+            target_market = next(iter(manual_markets), "eu")
         for market in (target_market, "both"):
             for match_type in ("exact", "alternate_color"):
                 prices = self._etalon_by_sku_market.get(
