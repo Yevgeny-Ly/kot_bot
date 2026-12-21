@@ -19,6 +19,7 @@ from keyboards.catalog import (
     generation_catalog_keyboard,
     generation_product_detail_keyboard,
     generation_products_keyboard,
+    display_product_name,
 )
 from services.chat_screens import edit_screen, send_screen
 from services.moysklad_client import MoySkladError
@@ -400,8 +401,9 @@ async def show_product_detail(
         return
 
     quantity = (await get_cart_quantities(callback.from_user.id)).get(sku, 0)
+    display_name = display_product_name(category_key, product["name"])
     text = (
-        f"{product['name']}\n"
+        f"{display_name}\n"
         f"Цена: {format_price(product['price'])}\n"
         f"В корзине: {quantity} шт.\n\n"
         "Количество меняется сразу при нажатии − или +."
@@ -409,6 +411,6 @@ async def show_product_detail(
     await edit_screen(
         callback.message,
         text,
-        generation_product_detail_keyboard(category_key, page, sku, quantity),
+        generation_product_detail_keyboard(category_key, page, sku),
         callback.from_user.id,
     )

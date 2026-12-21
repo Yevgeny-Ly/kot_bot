@@ -3,6 +3,28 @@ from catalog_data import CATEGORIES
 from services.pricing import format_price
 
 
+_CATEGORY_BRAND_PREFIXES = {
+    "iphone": ("Apple ",),
+    "redmi": ("Xiaomi Redmi ", "Redmi ", "Xiaomi "),
+    "xiaomi": ("Xiaomi ",),
+    "realme": ("Realme ",),
+    "poco": ("POCO ", "Poco "),
+    "infinix": ("Infinix ",),
+    "honor": ("Honor ",),
+    "huawei": ("Huawei ",),
+    "samsung": ("Samsung Galaxy ", "Samsung "),
+    "tecno": ("Tecno ",),
+}
+
+
+def display_product_name(category_key, product_name):
+    name = product_name.strip()
+    for prefix in _CATEGORY_BRAND_PREFIXES.get(category_key, ()):
+        if name.casefold().startswith(prefix.casefold()):
+            return name[len(prefix) :].strip()
+    return name
+
+
 def generation_catalog_keyboard(category_keys):
     rows = [
         [
@@ -26,7 +48,7 @@ def generation_products_keyboard(
             continue
         price = format_price(product["price"])
         suffix = f" — {price}"
-        name = product["name"].strip()
+        name = display_product_name(category_key, product["name"])
         max_name_length = max(1, 64 - len(suffix))
         if len(name) > max_name_length:
             name = name[: max_name_length - 1].rstrip() + "…"
@@ -65,19 +87,13 @@ def generation_products_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def generation_product_detail_keyboard(
-    category_key, page, sku, quantity
-):
+def generation_product_detail_keyboard(category_key, page, sku):
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
                     text="−",
                     callback_data=f"catalog:quantity:decrease:{category_key}:{page}:{sku}",
-                ),
-                InlineKeyboardButton(
-                    text=f"В корзине: {quantity} шт.",
-                    callback_data=f"catalog:quantity:status:{sku}",
                 ),
                 InlineKeyboardButton(
                     text="+",
