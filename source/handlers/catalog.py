@@ -15,7 +15,11 @@ from database.repositories.cart import (
     get_cart_quantities,
 )
 from database.repositories.orders import get_pending_reservation_order
-from keyboards.catalog import generation_catalog_keyboard, generation_products_keyboard
+from keyboards.catalog import (
+    generation_catalog_keyboard,
+    generation_product_detail_keyboard,
+    generation_products_keyboard,
+)
 from services.chat_screens import edit_screen, send_screen
 from services.moysklad_client import MoySkladError
 from services.moysklad import (
@@ -80,6 +84,104 @@ async def products_page(callback: CallbackQuery):
         await callback.answer("Эта категория пока не подключена.", show_alert=True)
         return
     await show_catalog_page(callback, key, page)
+
+
+@router.callback_query(F.data.startswith("catalog:product:"))
+async def open_catalog_product(callback: CallbackQuery):
+    try:
+        _, _, category_key, page_text, sku = callback.data.split(":", 4)
+        page = max(int(page_text), 0)
+    except (AttributeError, ValueError):
+        await callback.answer("Не удалось открыть товар.", show_alert=True)
+        return
+    await show_product_detail(callback, category_key, page, sku)
+
+
+@router.callback_query(F.data.startswith("catalog:quantity:"))
+async def change_product_quantity(callback: CallbackQuery):
+    parts = (callback.data or "").split(":")
+    if len(parts) == 4 and parts[2] == "status":
+        quantity = (await get_cart_quantities(callback.from_user.id)).get(parts[3], 0)
+        await callback.answer(f"В корзине: {quantity} шт.")
+        return
+    if len(parts) != 6:
+        await callback.answer("Не удалось изменить количество.", show_alert=True)
+        return
+
+    _, _, action, category_key, page_text, sku = parts
+    try:
+        page = max(int(page_text), 0)
+    except ValueError:
+        await callback.answer("Не удалось открыть эту страницу.", show_alert=True)
+        return
+    if action not in {"increase", "decrease"} or category_key not in CATEGORIES:
+        await callback.answer("Эта позиция каталога устарела.", show_alert=True)
+        return
+    if await get_pending_reservation_order(callback.from_user.id) is not None:
+        await callback.answer(
+            "Оформление уже начато. Повторите кнопку «Оформить заказ».",
+            show_alert=True,
+        )
+        return
+    await callback.answer()
+
+    try:
+        products = await get_category_products(category_key)
+    except MoySkladError as error:
+        logger.error("Catalog load failed (%s)", type(error).__name__)
+        if callback.message is not None:
+            await edit_screen(
+                callback.message,
+                "Не удалось проверить наличие. Откройте товар ещё раз.",
+                InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(
+                                text="⬅ К списку товаров",
+                                callback_data=f"products:{category_key}:{page}",
+                            )
+                        ]
+                    ]
+                ),
+                callback.from_user.id,
+            )
+        return
+    product = next((item for item in products if item.get("sku") == sku), None)
+    if product is None:
+        if callback.message is not None:
+            await edit_screen(
+                callback.message,
+                "Товар больше недоступен в каталоге.",
+                InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(
+                                text="⬅ К списку товаров",
+                                callback_data=f"products:{category_key}:{page}",
+                            )
+                        ]
+                    ]
+                ),
+                callback.from_user.id,
+            )
+        return
+
+    if action == "increase":
+        await add_cart_item(
+            callback.from_user.id,
+            sku,
+            product["name"],
+            product["price"],
+        )
+    else:
+        await change_cart_quantity(callback.from_user.id, sku, -1)
+    await show_product_detail(
+        callback,
+        category_key,
+        page,
+        sku,
+        answer_callback=False,
+    )
 
 
 @router.callback_query(F.data.startswith("cart:add:"))
@@ -226,28 +328,8 @@ async def show_catalog_page(
     page = min(page, page_count - 1)
     start = page * page_size
     visible = products[start : start + page_size]
-    try:
-        cart_quantities = await get_cart_quantities(callback.from_user.id)
-    except Exception as error:
-        logger.warning("Could not load cart quantities (%s)", type(error).__name__)
-        cart_quantities = {}
     if visible:
-        product_lines = []
-        position = 0
-        for item in visible:
-            if not item.get("sku"):
-                continue
-            position += 1
-            quantity = cart_quantities.get(item["sku"], 0)
-            cart_note = f" · в корзине: {quantity} шт." if quantity else ""
-            product_lines.append(
-                f"{position}. {item['name']} — {format_price(item['price'])}{cart_note}"
-            )
-        text = (
-            f"📦 {category.title}\n\n"
-            + "\n".join(product_lines)
-            + "\n\nНажимайте − и + в строке с номером товара."
-        )
+        text = f"📦 {category.title}\n\nНажмите на товар, чтобы выбрать количество."
     else:
         text = f"📦 {category.title}\nВ этой категории сейчас нет товаров в наличии."
     if page_count > 1:
@@ -261,7 +343,72 @@ async def show_catalog_page(
             total,
             page_size,
             visible,
-            cart_quantities,
         ),
+        callback.from_user.id,
+    )
+
+
+async def show_product_detail(
+    callback: CallbackQuery,
+    category_key: str,
+    page: int,
+    sku: str,
+    *,
+    answer_callback: bool = True,
+):
+    if answer_callback:
+        await callback.answer()
+    if category_key not in CATEGORIES or callback.message is None:
+        return
+    try:
+        products = await get_category_products(category_key)
+    except MoySkladError as error:
+        logger.error("Catalog product load failed (%s)", type(error).__name__)
+        await edit_screen(
+            callback.message,
+            "Не удалось получить товар. Попробуйте открыть его позже.",
+            InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text="⬅ К списку товаров",
+                            callback_data=f"products:{category_key}:{page}",
+                        )
+                    ]
+                ]
+            ),
+            callback.from_user.id,
+        )
+        return
+    product = next((item for item in products if item.get("sku") == sku), None)
+    if product is None:
+        await edit_screen(
+            callback.message,
+            "Товар больше недоступен в каталоге.",
+            InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text="⬅ К списку товаров",
+                            callback_data=f"products:{category_key}:{page}",
+                        )
+                    ]
+                ]
+            ),
+            callback.from_user.id,
+        )
+        return
+
+    quantity = (await get_cart_quantities(callback.from_user.id)).get(sku, 0)
+    text = (
+        f"{product['name']}\n"
+        f"Цена: {format_price(product['price'])}\n"
+        f"В корзине: {quantity} шт.\n\n"
+        "Количество меняется сразу при нажатии − или +."
+    )
+    await edit_screen(
+        callback.message,
+        text,
+        generation_product_detail_keyboard(category_key, page, sku, quantity),
         callback.from_user.id,
     )

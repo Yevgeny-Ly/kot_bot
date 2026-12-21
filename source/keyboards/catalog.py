@@ -1,5 +1,6 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from catalog_data import CATEGORIES
+from services.pricing import format_price
 
 
 def generation_catalog_keyboard(category_keys):
@@ -16,31 +17,27 @@ def generation_catalog_keyboard(category_keys):
 
 
 def generation_products_keyboard(
-    category_key, page, total, page_size, products, cart_quantities=None
+    category_key, page, total, page_size, products
 ):
-    cart_quantities = cart_quantities or {}
     rows = []
-    position = 0
     for product in products:
         sku = product.get("sku")
         if not sku:
             continue
-        position += 1
-        quantity = cart_quantities.get(sku, 0)
-        rows.append([
-            InlineKeyboardButton(
-                text="−",
-                callback_data=f"catalog:decrease:{category_key}:{page}:{sku}",
-            ),
-            InlineKeyboardButton(
-                text=f"{position} · {quantity} шт.",
-                callback_data=f"catalog:info:{sku}",
-            ),
-            InlineKeyboardButton(
-                text="+",
-                callback_data=f"cart:add:{category_key}:{page}:{sku}",
-            ),
-        ])
+        price = format_price(product["price"])
+        suffix = f" — {price}"
+        name = product["name"].strip()
+        max_name_length = max(1, 64 - len(suffix))
+        if len(name) > max_name_length:
+            name = name[: max_name_length - 1].rstrip() + "…"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"{name}{suffix}",
+                    callback_data=f"catalog:product:{category_key}:{page}:{sku}",
+                )
+            ]
+        )
 
     last_page = max((total - 1) // page_size, 0)
     navigation = []
@@ -48,22 +45,50 @@ def generation_products_keyboard(
     if page > 0:
         navigation.append(
             InlineKeyboardButton(
-                text="⬅️",
+                text="⬅ Предыдущая",
                 callback_data=f"products:{category_key}:{page - 1}",
             )
         )
     if page < last_page:
         navigation.append(
             InlineKeyboardButton(
-                text="➡️",
+                text="Следующая ➡",
                 callback_data=f"products:{category_key}:{page + 1}",
             )
         )
 
     if navigation:
         rows.append(navigation)
-    rows.append([InlineKeyboardButton(text="🛒 Корзина", callback_data="cart:view")])
     rows.append(
         [InlineKeyboardButton(text="⬅ Назад", callback_data="catalog")]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def generation_product_detail_keyboard(
+    category_key, page, sku, quantity
+):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="−",
+                    callback_data=f"catalog:quantity:decrease:{category_key}:{page}:{sku}",
+                ),
+                InlineKeyboardButton(
+                    text=f"В корзине: {quantity} шт.",
+                    callback_data=f"catalog:quantity:status:{sku}",
+                ),
+                InlineKeyboardButton(
+                    text="+",
+                    callback_data=f"catalog:quantity:increase:{category_key}:{page}:{sku}",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⬅ К списку товаров",
+                    callback_data=f"products:{category_key}:{page}",
+                )
+            ],
+        ]
+    )
