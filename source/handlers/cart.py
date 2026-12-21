@@ -159,7 +159,7 @@ async def cart_action(callback: CallbackQuery):
             await edit_screen(
                 callback.message,
                 str(error),
-                _checkout_result_keyboard(retry=False, order_id=order_id),
+                _checkout_result_keyboard(retry=False),
                 callback.from_user.id,
             )
         except Exception as error:
@@ -181,7 +181,7 @@ async def cart_action(callback: CallbackQuery):
             await edit_screen(
                 callback.message,
                 text,
-                _checkout_result_keyboard(retry=False),
+                _checkout_result_keyboard(retry=False, order_id=order_id),
                 callback.from_user.id,
             )
         return
