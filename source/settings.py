@@ -13,7 +13,7 @@ class Settings:
     order_start_hour: int = 9
     order_end_hour: int = 18
     store_name: str = "Основной склад"
-    products_per_page: int = 10
+    products_per_page: int = 20
     catalog_products_per_page: int = 20
     catalog_cache_ttl_seconds: int = 60
     stale_catalog_cache_ttl_seconds: int = 15 * 60

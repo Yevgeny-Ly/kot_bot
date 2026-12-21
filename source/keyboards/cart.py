@@ -15,7 +15,7 @@ def generation_cart_keyboard(items, page, total, page_size):
                     callback_data=f"cart:increase:{page}:{item.sku}",
                 ),
                 InlineKeyboardButton(
-                    text="Удалить",
+                    text="🗑 Удалить",
                     callback_data=f"cart:remove:{page}:{item.sku}",
                 ),
             ]
