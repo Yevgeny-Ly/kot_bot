@@ -1,45 +1,47 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 
-def generation_cart_keyboard(items, page, total, page_size):
-    rows = []
-    for item in items:
-        rows.append(
+def generation_cart_item_keyboard(page, sku):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
             [
                 InlineKeyboardButton(
                     text="−",
-                    callback_data=f"cart:decrease:{page}:{item.sku}",
+                    callback_data=f"cart:decrease:{page}:{sku}",
                 ),
                 InlineKeyboardButton(
                     text="+",
-                    callback_data=f"cart:increase:{page}:{item.sku}",
+                    callback_data=f"cart:increase:{page}:{sku}",
                 ),
                 InlineKeyboardButton(
-                    text="🗑 Удалить",
-                    callback_data=f"cart:remove:{page}:{item.sku}",
+                    text="🗑",
+                    callback_data=f"cart:remove:{page}:{sku}",
                 ),
             ]
-        )
+        ]
+    )
 
+
+def generation_cart_summary_keyboard(page, total, page_size):
+    rows = []
     last_page = max((total - 1) // page_size, 0)
     navigation = []
     if page > 0:
         navigation.append(
             InlineKeyboardButton(
-                text="⬅️",
+                text="⬅️ Предыдущая",
                 callback_data=f"cart:page:{page - 1}",
             )
         )
     if page < last_page:
         navigation.append(
             InlineKeyboardButton(
-                text="➡️",
+                text="Следующая ➡️",
                 callback_data=f"cart:page:{page + 1}",
             )
         )
     if navigation:
         rows.append(navigation)
-
     if total > 0:
         rows.append(
             [InlineKeyboardButton(text="Оформить заказ", callback_data="cart:checkout")]

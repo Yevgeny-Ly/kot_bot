@@ -1,4 +1,4 @@
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from database import session_maker
 from database.models.chat_message import ChatMessage
@@ -34,6 +34,30 @@ async def forget_screen(chat_id: int, user_id: int):
                 ChatMessage.chat_id == chat_id,
                 ChatMessage.user_id == user_id,
                 ChatMessage.kind == "screen",
+            )
+        )
+        await session.commit()
+
+
+async def list_message_ids_by_kind_prefix(chat_id: int, user_id: int, prefix: str):
+    async with session_maker() as session:
+        result = await session.scalars(
+            select(ChatMessage.message_id).where(
+                ChatMessage.chat_id == chat_id,
+                ChatMessage.user_id == user_id,
+                ChatMessage.kind.startswith(prefix),
+            )
+        )
+        return list(result.all())
+
+
+async def forget_messages_by_kind_prefix(chat_id: int, user_id: int, prefix: str):
+    async with session_maker() as session:
+        await session.execute(
+            delete(ChatMessage).where(
+                ChatMessage.chat_id == chat_id,
+                ChatMessage.user_id == user_id,
+                ChatMessage.kind.startswith(prefix),
             )
         )
         await session.commit()
