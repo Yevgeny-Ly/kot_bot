@@ -21,7 +21,11 @@ from keyboards.catalog import (
     generation_products_keyboard,
     display_product_name,
 )
-from services.chat_screens import edit_screen, send_screen
+from services.chat_screens import (
+    delete_tracked_messages_by_kind_prefix,
+    edit_screen,
+    send_screen,
+)
 from services.moysklad_client import MoySkladError
 from services.moysklad import (
     get_available_categories,
@@ -43,6 +47,10 @@ async def catalog(update: Message | CallbackQuery):
         await update.answer()
         target = update.message
         user_id = update.from_user.id
+        if target is not None:
+            await delete_tracked_messages_by_kind_prefix(
+                update.bot, target.chat.id, user_id, "cart_"
+            )
         await edit_screen(target, "Загружаю каталог…", InlineKeyboardMarkup(inline_keyboard=[]), user_id)
     else:
         target = await send_screen(update, "Загружаю каталог…")
@@ -405,8 +413,7 @@ async def show_product_detail(
     text = (
         f"{display_name}\n"
         f"Цена: {format_price(product['price'])}\n"
-        f"В корзине: {quantity} шт.\n\n"
-        "Количество меняется сразу при нажатии − или +."
+        f"В корзине: {quantity} шт."
     )
     await edit_screen(
         callback.message,

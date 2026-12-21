@@ -14,6 +14,7 @@ _CATEGORY_BRAND_PREFIXES = {
     "huawei": ("Huawei ",),
     "samsung": ("Samsung Galaxy ", "Samsung "),
     "tecno": ("Tecno ",),
+    "music_speaker": ("Яндекс Станция ",),
 }
 
 
@@ -67,14 +68,14 @@ def generation_products_keyboard(
     if page > 0:
         navigation.append(
             InlineKeyboardButton(
-                text="⬅ Предыдущая",
+                text="Предыдущая страница",
                 callback_data=f"products:{category_key}:{page - 1}",
             )
         )
     if page < last_page:
         navigation.append(
             InlineKeyboardButton(
-                text="Следующая ➡",
+                text="Следующая страница",
                 callback_data=f"products:{category_key}:{page + 1}",
             )
         )

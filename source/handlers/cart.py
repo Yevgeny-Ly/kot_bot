@@ -78,7 +78,7 @@ async def _clear_cart_screen(bot, chat_id: int, telegram_id: int):
     await forget_screen(chat_id, telegram_id)
 
 
-async def _render_cart_page(bot, chat_id: int, telegram_id: int, page: int):
+async def _load_cart_state(telegram_id: int):
     items = await list_cart_items(telegram_id)
     try:
         products_by_sku = await get_catalog_products_by_sku() if items else {}
@@ -88,10 +88,6 @@ async def _render_cart_page(bot, chat_id: int, telegram_id: int, page: int):
         products_by_sku = {}
         catalog_loaded = False
 
-    page_size = settings.products_per_page
-    page_count = max((len(items) + page_size - 1) // page_size, 1)
-    page = min(max(page, 0), page_count - 1)
-    visible = items[page * page_size : (page + 1) * page_size]
     total_amount = sum(
         (products_by_sku.get(item.sku) or {}).get("price", item.unit_price)
         * item.quantity
@@ -100,24 +96,61 @@ async def _render_cart_page(bot, chat_id: int, telegram_id: int, page: int):
     unavailable_count = sum(
         1 for item in items if catalog_loaded and item.sku not in products_by_sku
     )
+    return items, products_by_sku, catalog_loaded, total_amount, unavailable_count
+
+
+def _cart_item_text(item, product, catalog_loaded):
+    name = product["name"] if product else item.product_name
+    price = product["price"] if product else item.unit_price
+    subtotal = price * item.quantity
+    text = f"{name}\n{item.quantity} × {format_price(price)} = {format_price(subtotal)}"
+    if catalog_loaded and product is None:
+        text += "\n⚠️ Сейчас товара нет в каталоге; наличие нужно проверить."
+    return text
+
+
+def _cart_summary_text(
+    items,
+    catalog_loaded,
+    total_amount,
+    unavailable_count,
+    page,
+    page_size,
+):
+    if not items:
+        return "🛒 Корзина пуста."
+    page_count = max((len(items) + page_size - 1) // page_size, 1)
+    summary = f"🛒 Итого: {format_price(total_amount)}"
+    if page_count > 1:
+        summary += f"\nСтраница {page + 1} из {page_count}."
+    if unavailable_count:
+        summary += "\nСумма по отмеченным позициям предварительная."
+    elif not catalog_loaded:
+        summary += "\nНе удалось обновить каталог; цены могут измениться."
+    return summary
+
+
+async def _render_cart_page(bot, chat_id: int, telegram_id: int, page: int):
+    (
+        items,
+        products_by_sku,
+        catalog_loaded,
+        total_amount,
+        unavailable_count,
+    ) = await _load_cart_state(telegram_id)
+    page_size = settings.products_per_page
+    page_count = max((len(items) + page_size - 1) // page_size, 1)
+    page = min(max(page, 0), page_count - 1)
+    visible = items[page * page_size : (page + 1) * page_size]
 
     await _clear_cart_cards(bot, chat_id, telegram_id)
     await _clear_cart_screen(bot, chat_id, telegram_id)
 
     for index, item in enumerate(visible):
         product = products_by_sku.get(item.sku)
-        name = product["name"] if product else item.product_name
-        price = product["price"] if product else item.unit_price
-        subtotal = price * item.quantity
-        text = (
-            f"{name}\n"
-            f"{item.quantity} × {format_price(price)} = {format_price(subtotal)}"
-        )
-        if catalog_loaded and product is None:
-            text += "\n⚠️ Сейчас товара нет в каталоге; наличие нужно проверить."
         sent = await bot.send_message(
             chat_id,
-            text,
+            _cart_item_text(item, product, catalog_loaded),
             reply_markup=generation_cart_item_keyboard(page, item.sku),
         )
         await save_message_id(
@@ -127,23 +160,68 @@ async def _render_cart_page(bot, chat_id: int, telegram_id: int, page: int):
             sent.message_id,
         )
 
-    if not items:
-        summary = "🛒 Корзина пуста."
-    else:
-        summary = f"🛒 Итого: {format_price(total_amount)}"
-        if page_count > 1:
-            summary += f"\nСтраница {page + 1} из {page_count}."
-        if unavailable_count:
-            summary += "\nСумма по отмеченным позициям предварительная."
-        elif not catalog_loaded:
-            summary += "\nНе удалось обновить каталог; цены могут измениться."
-
+    summary = _cart_summary_text(
+        items,
+        catalog_loaded,
+        total_amount,
+        unavailable_count,
+        page,
+        page_size,
+    )
     summary_message = await bot.send_message(
         chat_id,
         summary,
         reply_markup=generation_cart_summary_keyboard(page, len(items), page_size),
     )
     await save_message_id(chat_id, telegram_id, "screen", summary_message.message_id)
+
+
+async def _update_cart_card(callback: CallbackQuery, page: int, sku: str):
+    chat_id = callback.message.chat.id
+    telegram_id = callback.from_user.id
+    (
+        items,
+        products_by_sku,
+        catalog_loaded,
+        total_amount,
+        unavailable_count,
+    ) = await _load_cart_state(telegram_id)
+    page_size = settings.products_per_page
+    page_count = max((len(items) + page_size - 1) // page_size, 1)
+    if page >= page_count:
+        await _render_cart_page(callback.bot, chat_id, telegram_id, page_count - 1)
+        return
+
+    item = next((cart_item for cart_item in items if cart_item.sku == sku), None)
+    if item is None:
+        try:
+            await callback.message.delete()
+        except TelegramAPIError as error:
+            logger.debug("Could not delete removed cart card (%s)", type(error).__name__)
+    else:
+        await callback.message.edit_text(
+            _cart_item_text(item, products_by_sku.get(sku), catalog_loaded),
+            reply_markup=generation_cart_item_keyboard(page, sku),
+        )
+
+    summary_id = await get_message_id(chat_id, telegram_id, "screen")
+    if summary_id is None:
+        await _render_cart_page(callback.bot, chat_id, telegram_id, page)
+        return
+    summary = _cart_summary_text(
+        items,
+        catalog_loaded,
+        total_amount,
+        unavailable_count,
+        page,
+        page_size,
+    )
+    await callback.bot.edit_message_text(
+        chat_id=chat_id,
+        message_id=summary_id,
+        text=summary,
+        reply_markup=generation_cart_summary_keyboard(page, len(items), page_size),
+    )
 
 
 @router.message(F.text == "Корзина")
@@ -239,6 +317,14 @@ async def cart_action(callback: CallbackQuery):
             await callback.answer("Не удалось открыть эту страницу.", show_alert=True)
             return
         await callback.answer()
+        if callback.message is not None:
+            await _render_cart_page(
+                callback.bot,
+                callback.message.chat.id,
+                telegram_id,
+                page,
+            )
+        return
     elif action in {"increase", "decrease", "remove"}:
         try:
             page_text, sku = value.split(":", 1)
@@ -266,9 +352,5 @@ async def cart_action(callback: CallbackQuery):
         await callback.answer("Это действие не поддерживается.", show_alert=True)
         return
 
-    await _render_cart_page(
-        callback.bot,
-        callback.message.chat.id if callback.message else callback.from_user.id,
-        telegram_id,
-        page,
-    )
+    if callback.message is not None and action in {"increase", "decrease", "remove"}:
+        await _update_cart_card(callback, page, sku)

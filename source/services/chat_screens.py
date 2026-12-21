@@ -3,8 +3,10 @@ import logging
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from database.repositories.chat_messages import (
+    forget_messages_by_kind_prefix,
     forget_screen,
     get_message_id,
+    list_message_ids_by_kind_prefix,
     save_message_id,
 )
 
@@ -71,9 +73,23 @@ async def _delete_message(message: Message, message_id: int):
         logger.debug("Could not delete previous bot message (%s)", type(error).__name__)
 
 
+async def delete_tracked_messages_by_kind_prefix(bot, chat_id: int, user_id: int, prefix: str):
+    message_ids = await list_message_ids_by_kind_prefix(chat_id, user_id, prefix)
+    for message_id in message_ids:
+        try:
+            await bot.delete_message(chat_id, message_id)
+        except TelegramAPIError as error:
+            logger.debug("Could not delete tracked bot message (%s)", type(error).__name__)
+    await forget_messages_by_kind_prefix(chat_id, user_id, prefix)
+
+
 async def send_screen(message: Message, text: str, reply_markup=None):
     user_id = message.from_user.id if message.from_user is not None else None
     key = screen_key(message.chat.id, user_id)
+    if user_id is not None:
+        await delete_tracked_messages_by_kind_prefix(
+            message.bot, message.chat.id, user_id, "cart_"
+        )
     previous_screen_id = await _get_message_id(key, "screen")
     menu_id = await _get_message_id(key, "menu")
     is_menu = isinstance(reply_markup, ReplyKeyboardMarkup)
