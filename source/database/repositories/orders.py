@@ -11,7 +11,12 @@ from database.models.order_notification import OrderNotification
 from database.models.user import User
 
 
-ACTIVE_ORDER_STATUSES = ("pending_reservation", "pending_notification", "sent")
+ACTIVE_ORDER_STATUSES = (
+    "pending_reservation",
+    "pending_notification",
+    "sent",
+    "cancelling",
+)
 
 
 async def get_registered_user(telegram_id: int):
@@ -53,6 +58,81 @@ async def get_order_snapshot(order_id: str):
             .order_by(OrderItem.product_name, OrderItem.sku)
         )
         return order, list(items.all())
+
+
+async def begin_order_cancellation(order_id: str, telegram_id: int):
+    """Lock an active order for cancellation and return its snapshot."""
+    async with session_maker() as session:
+        order = await session.get(Order, order_id)
+        if order is None or order.telegram_id != telegram_id:
+            return None, None
+        if order.status not in ("pending_notification", "sent", "cancelling"):
+            return order.status, None
+
+        previous_status = order.status
+        order.status = "cancelling"
+        await session.commit()
+
+        items = await session.scalars(
+            select(OrderItem)
+            .where(OrderItem.order_id == order_id)
+            .order_by(OrderItem.product_name, OrderItem.sku)
+        )
+        notification = await session.get(OrderNotification, order_id)
+        recipient_chat_id = (
+            notification.recipient_chat_id if notification is not None else None
+        )
+        return previous_status, (order, list(items.all()), recipient_chat_id)
+
+
+async def finish_order_cancellation(
+    order_id: str,
+    *,
+    recipient_chat_id: int,
+    message_text: str,
+):
+    async with session_maker() as session:
+        order = await session.get(Order, order_id)
+        if order is None or order.status != "cancelling":
+            return False
+        order.status = "cancelled"
+        notification = await session.get(OrderNotification, order_id)
+        if notification is None:
+            notification = OrderNotification(
+                order_id=order_id,
+                recipient_chat_id=recipient_chat_id,
+                message_text=message_text,
+                status="pending",
+                next_attempt_at=0,
+            )
+            session.add(notification)
+        else:
+            notification.recipient_chat_id = recipient_chat_id
+            notification.message_text = message_text
+            notification.status = "pending"
+            notification.attempts = 0
+            notification.next_attempt_at = 0
+            notification.last_error = None
+            notification.sent_at = None
+        await session.commit()
+        return True
+
+
+async def restore_order_after_cancellation_failure(
+    order_id: str,
+    previous_status: str,
+):
+    async with session_maker() as session:
+        order = await session.get(Order, order_id)
+        if order is None or order.status != "cancelling":
+            return
+        notification = await session.get(OrderNotification, order_id)
+        order.status = (
+            "sent"
+            if notification is not None and notification.status == "sent"
+            else previous_status
+        )
+        await session.commit()
 
 
 async def get_pending_reservation_order(telegram_id: int):
@@ -189,13 +269,14 @@ async def list_due_order_notifications(limit: int = 20, order_id: str | None = N
             .where(
                 OrderNotification.status == "pending",
                 OrderNotification.next_attempt_at <= now,
-                Order.status == "pending_notification",
+                Order.status.in_(("pending_notification", "cancelled")),
             )
             .order_by(Order.created_at)
             .limit(limit)
         )
         if order_id is not None:
             statement = statement.where(OrderNotification.order_id == order_id)
+        statement = statement.add_columns(Order.status)
         result = await session.execute(statement)
         return list(result.all())
 
@@ -209,7 +290,8 @@ async def mark_order_notification_sent(order_id: str):
         notification.status = "sent"
         notification.sent_at = datetime.utcnow()
         notification.last_error = None
-        order.status = "sent"
+        if order.status == "pending_notification":
+            order.status = "sent"
         await session.commit()
 
 

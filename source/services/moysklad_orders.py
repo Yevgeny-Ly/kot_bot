@@ -96,6 +96,24 @@ def get_customer_order(order_id):
     return _find_order(f"bot_kot_{order_id}")
 
 
+def release_customer_order_reservation(customer_order_id: str | None):
+    """Release all remaining reserves from a bot-created customer order."""
+    if not customer_order_id:
+        return
+
+    positions_path = f"entity/customerorder/{customer_order_id}/positions"
+    positions = get_rows(positions_path, {"limit": 1000})
+    for position in positions:
+        position_id = position.get("id")
+        reserve = Decimal(str(position.get("reserve") or 0))
+        if position_id and reserve > 0:
+            request_json(
+                f"{positions_path}/{position_id}",
+                method="PUT",
+                body={"reserve": 0},
+            )
+
+
 def create_or_get_customer_order(order_id, buyer_name, buyer_phone, items):
     """Create a customer order and reserve only the MoySklad share of each line."""
     external_code = f"bot_kot_{order_id}"

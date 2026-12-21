@@ -31,11 +31,20 @@ def _empty_cart_keyboard():
     )
 
 
-def _checkout_result_keyboard(*, retry=False):
+def _checkout_result_keyboard(*, retry=False, order_id=None):
     rows = []
     if retry:
         rows.append(
             [InlineKeyboardButton(text="Повторить оформление", callback_data="cart:checkout")]
+        )
+    if order_id:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="Отменить заказ",
+                    callback_data=f"order:cancel:{order_id}",
+                )
+            ]
         )
     rows.append([InlineKeyboardButton(text="Открыть корзину", callback_data="cart:view")])
     rows.append([InlineKeyboardButton(text="Каталог", callback_data="catalog")])
@@ -134,7 +143,7 @@ async def cart_action(callback: CallbackQuery):
             callback.from_user.id,
         )
         try:
-            _order_id, notification_sent = await checkout_cart(
+            order_id, notification_sent = await checkout_cart(
                 callback.from_user.id,
                 callback.bot,
             )
@@ -150,7 +159,7 @@ async def cart_action(callback: CallbackQuery):
             await edit_screen(
                 callback.message,
                 str(error),
-                _checkout_result_keyboard(retry=False),
+                _checkout_result_keyboard(retry=False, order_id=order_id),
                 callback.from_user.id,
             )
         except Exception as error:
