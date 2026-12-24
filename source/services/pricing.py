@@ -9,6 +9,7 @@ from services.moysklad_client import MoySkladError
 
 
 logger = logging.getLogger(__name__)
+ETALON_ONLY_SURCHARGE = Decimal("500")
 
 
 class PriceDataError(MoySkladError):
@@ -232,7 +233,8 @@ class PriceCatalog:
                 if prices:
                     amount = self._single_price(prices)
                     if amount is not None:
-                        return PriceQuote(amount, "Эталон")
+                        surcharge = ETALON_ONLY_SURCHARGE if sku not in self._egor_skus else Decimal("0")
+                        return PriceQuote(amount + surcharge, "Эталон")
         for market in (target_market, "both"):
             prices = self._manual_by_sku_market.get((sku, market), [])
             if prices:
