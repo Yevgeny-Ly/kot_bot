@@ -18,9 +18,9 @@ _last_screen_message_ids = {}
 def get_reply_keyboard():
     return ReplyKeyboardMarkup(
         keyboard=[
+            [KeyboardButton(text="Доставка по городам")],
             [KeyboardButton(text="Каталог"), KeyboardButton(text="Корзина")],
             [KeyboardButton(text="Правила и условия"), KeyboardButton(text="Контакты")],
-            [KeyboardButton(text="Доставка по городам")],
         ],
         resize_keyboard=True,
     )

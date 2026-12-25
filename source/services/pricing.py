@@ -224,7 +224,14 @@ class PriceCatalog:
             manual_markets = self._manual_markets_by_sku.get(sku, set())
             if len(manual_markets) > 1:
                 return None
-            target_market = next(iter(manual_markets), "eu")
+            etalon_markets = {
+                market
+                for item_sku, market, _ in self._etalon_by_sku_market
+                if item_sku == sku and market in {"eu", "rst"}
+            }
+            if not manual_markets and len(etalon_markets) > 1:
+                return None
+            target_market = next(iter(manual_markets or etalon_markets), "eu")
         for market in (target_market, "both"):
             for match_type in ("exact", "alternate_color"):
                 prices = self._etalon_by_sku_market.get(
