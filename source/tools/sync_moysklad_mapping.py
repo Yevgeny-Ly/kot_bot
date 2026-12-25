@@ -12,6 +12,8 @@ import zipfile
 from collections import defaultdict
 from pathlib import Path
 
+from workbook_format import BODY_STYLE, HEADER_STYLE, format_sheet
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MAPPING = PROJECT_ROOT / "data" / "prices" / "sku_mapping.xlsx"
@@ -82,7 +84,7 @@ def _write_cell(row: ET.Element, reference: str, value: str) -> None:
         cells = list(row.findall(f"{{{MAIN_NS}}}c"))
         insert_at = next(
             (
-                row.index(item)
+                list(row).index(item)
                 for item in cells
                 if _column_number(_cell_reference(item)) > column_number
             ),
@@ -194,7 +196,7 @@ def _manual_sheet_xml(products: list[dict[str, str]]) -> bytes:
         values[offset] = {
             "A": product.get("moysklad_id", ""),
             "B": product.get("sku", ""),
-            "C": product.get("name", ""),
+            "C": product.get("moysklad_name") or product.get("name", ""),
             "D": product.get("market", ""),
             "E": product.get("price", ""),
             "F": product.get("comment", ""),
@@ -202,13 +204,13 @@ def _manual_sheet_xml(products: list[dict[str, str]]) -> bytes:
     for row_number, cells in values.items():
         row = ET.SubElement(sheet_data, f"{{{MAIN_NS}}}row", {"r": str(row_number)})
         for column, value in cells.items():
-            row.append(_string_cell(f"{column}{row_number}", value))
+            row.append(_string_cell(f"{column}{row_number}", value, HEADER_STYLE if row_number == 4 else BODY_STYLE))
     ET.SubElement(
         root,
         f"{{{MAIN_NS}}}pageMargins",
         {"left": "0.7", "right": "0.7", "top": "0.75", "bottom": "0.75", "header": "0.3", "footer": "0.3"},
     )
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return format_sheet(ET.tostring(root, encoding="utf-8", xml_declaration=True), 4)
 
 
 def _update_existing_sheet(
@@ -335,18 +337,9 @@ def _review_sheet_xml(rows: list[dict[str, str]]) -> bytes:
             {"min": str(number), "max": str(number), "width": str(width), "customWidth": "1"},
         )
     sheet_data = ET.SubElement(root, f"{{{MAIN_NS}}}sheetData")
-    title = ET.SubElement(sheet_data, f"{{{MAIN_NS}}}row", {"r": "1"})
-    title.append(_string_cell("A1", "Проверить"))
-    note = ET.SubElement(sheet_data, f"{{{MAIN_NS}}}row", {"r": "2"})
-    note.append(
-        _string_cell(
-            "A2",
-            "Позиции из последнего импорта, требующие проверки. Исправляйте сопоставления на листах источников, затем повторите импорт.",
-        )
-    )
     header = ET.SubElement(sheet_data, f"{{{MAIN_NS}}}row", {"r": "4"})
     for index, value in enumerate(columns, start=1):
-        header.append(_string_cell(f"{_column_name(index)}4", value))
+        header.append(_string_cell(f"{_column_name(index)}4", value, HEADER_STYLE))
     for row_number, values in enumerate(rows, start=5):
         row = ET.SubElement(sheet_data, f"{{{MAIN_NS}}}row", {"r": str(row_number)})
         for index, key in enumerate(columns, start=1):
@@ -354,6 +347,7 @@ def _review_sheet_xml(rows: list[dict[str, str]]) -> bytes:
                 _string_cell(
                     f"{_column_name(index)}{row_number}",
                     str(values.get(key, "") or ""),
+                    BODY_STYLE,
                 )
             )
     ET.SubElement(
@@ -361,7 +355,7 @@ def _review_sheet_xml(rows: list[dict[str, str]]) -> bytes:
         f"{{{MAIN_NS}}}pageMargins",
         {"left": "0.7", "right": "0.7", "top": "0.75", "bottom": "0.75", "header": "0.3", "footer": "0.3"},
     )
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return format_sheet(ET.tostring(root, encoding="utf-8", xml_declaration=True), 4)
 
 
 def write_review_sheet(mapping_path: Path, rows: list[dict[str, str]]) -> None:

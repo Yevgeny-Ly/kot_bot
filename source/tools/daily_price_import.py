@@ -24,6 +24,15 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from product_matching_rules import (
+    alternate_match,
+    default_market,
+    expand_station_colors,
+    matching_key,
+    normalize_name,
+)
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PRICE_DIRECTORY = PROJECT_ROOT / "data" / "prices"
@@ -190,22 +199,6 @@ def normalize_header(value: str) -> str:
     return " ".join(re.findall(r"[a-zа-я0-9]+", value))
 
 
-def normalize_name(value: str) -> str:
-    value = unicodedata.normalize("NFKC", value).casefold().replace("ё", "е")
-    value = re.sub(r"\(\s*(?:silm|slim)\s+box\s*\)", " ", value)
-    value = re.sub(r"\b(?:рст|ростест|eu|global)\b", " ", value)
-    value = value.translate(CYRILLIC_LOOKALIKE)
-    # Keep the Plus model suffix distinct from the ordinary S26 model.
-    value = re.sub(r"\b(s\d{2})\s*\+", r"\1 plus", value)
-    value = re.sub(r"(?<=\d)[/+](?=\d)", " ", value)
-    value = re.sub(r"\b(?:gb|гб)\b", " ", value)
-    value = re.sub(r"(?<=\d)\s*(?:mm|мм)\b", "", value)
-    value = re.sub(r"\bredme\b", "redmi", value)
-    value = re.sub(r"\bgrey\b", "gray", value)
-    value = re.sub(r"\blavander\b", "lavender", value)
-    return " ".join(re.findall(r"[a-z0-9]+", value))
-
-
 def _market_from_egor(value: str) -> str:
     # Project rule: Russia is RST; every other or absent flag is EU.
     return "rst" if "🇷🇺" in value or "рст" in value.casefold() else "eu"
@@ -347,10 +340,13 @@ class MappingCatalog:
             match_type = _get(row, etalon_columns, "match_type").casefold()
             if match_type not in {"exact", "alternate_color"}:
                 match_type = "exact"
+            market = _market_from_etalon(_get(row, etalon_columns, "market"))
+            if market == "unknown":
+                market = default_market(name)
             mapping = ProductMapping(
                 sku=sku,
                 name=name,
-                market=_market_from_etalon(_get(row, etalon_columns, "market")),
+                market=market,
                 identifier=_get(row, etalon_columns, "identifier"),
                 match_type=match_type,
             )
@@ -366,7 +362,6 @@ class MappingCatalog:
             )
         result._validate_moysklad_sku_assignments(crosswalk_rows)
         result._load_moysklad_products(crosswalk_rows)
-        result._load_confirmed_etalon_aliases(crosswalk_rows)
         manual_sheet = sheets.get("Ручная цена")
         if manual_sheet is None:
             raise ImportErrorMessage(
@@ -559,6 +554,10 @@ class MappingCatalog:
         if not token_key:
             return []
         matches = [item for item in rows if self._token_key(item.name) == token_key]
+        if not matches:
+            matches = [item for item in rows if matching_key(item.name) == matching_key(name)]
+        if not matches:
+            matches = [item for item in rows if alternate_match(name, item.name)]
         return matches
 
     def resolve_egor(self, name: str, market: str) -> tuple[ProductMapping | None, str]:
@@ -566,8 +565,9 @@ class MappingCatalog:
         if not matches:
             return None, ""
         same_market = [item for item in matches if item.market == market]
-        if same_market:
-            matches = same_market
+        if not same_market:
+            return None, "region_mismatch"
+        matches = same_market
         skus = {item.sku for item in matches}
         if len(skus) != 1:
             return None, "ambiguous"
@@ -617,6 +617,10 @@ class MappingCatalog:
 def _egor_name_and_market(raw_name: str) -> tuple[str, str]:
     market = _market_from_egor(raw_name)
     name = re.sub(r"^[^0-9A-Za-zА-Яа-яЁё]+", "", raw_name).strip()
+    if not any(flag in raw_name for flag in ("🇷🇺", "🇪🇺", "🇰🇼")):
+        default = default_market(name)
+        if default != "unknown":
+            market = default
     return name, market
 
 
@@ -648,7 +652,8 @@ def _read_egor(path: Path) -> list[tuple[int, str, str, str, Decimal]]:
                 f"Строка {line_number} в файле Егора: {error}"
             ) from None
         if price is not None:
-            products.append((line_number, name, market, raw_name, price))
+            for expanded in expand_station_colors(name):
+                products.append((line_number, expanded, market, raw_name, price))
     if not products:
         raise ImportErrorMessage(
             "В тексте Егора не найдены строки вида «название - цена»"
@@ -808,6 +813,8 @@ def _build_import(
     priced_rows, unpriced_rows = _read_etalon(etalon_path)
     for sheet_row, name, raw_market, raw_price in priced_rows:
         market = _market_from_etalon(raw_market)
+        if market == "unknown":
+            market = default_market(name)
         try:
             price = _parse_price(raw_price)
         except ValueError as error:
