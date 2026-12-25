@@ -51,15 +51,23 @@ def _ensure_ordering_is_open(now):
 
 
 def _allocate_quantities(entries, products_by_sku, egor_reserved):
+    unavailable = [
+        entry.get("name") or entry["sku"]
+        for entry in entries
+        if entry["sku"] not in products_by_sku
+    ]
+    if unavailable:
+        names = "\n".join(f"• {name}" for name in unavailable)
+        raise CheckoutError(
+            "Эти товары больше недоступны:\n"
+            f"{names}\n\n"
+            "Удалите их из корзины и повторите оформление заказа."
+        )
     allocations = {}
     for entry in entries:
         sku = entry["sku"]
         quantity = int(entry["quantity"])
         product = products_by_sku.get(sku)
-        if product is None:
-            raise CheckoutError(
-                "Некоторых товаров больше нет в каталоге. Проверьте корзину и попробуйте снова."
-            )
 
         raw_moysklad_stock = Decimal(str(product.get("moysklad_stock", 0)))
         moysklad_stock = max(int(raw_moysklad_stock), 0)
@@ -133,7 +141,10 @@ def _seller_message(order, items):
 
 
 def _entries_for_order(items):
-    return [{"sku": item.sku, "quantity": item.quantity} for item in items]
+    return [
+        {"sku": item.sku, "quantity": item.quantity, "name": item.product_name}
+        for item in items
+    ]
 
 
 async def _refresh_allocations(order, items):

@@ -40,15 +40,6 @@ def _checkout_result_keyboard(*, retry=False, order_id=None):
         rows.append(
             [InlineKeyboardButton(text="Повторить оформление", callback_data="cart:checkout")]
         )
-    if order_id:
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="Отменить заказ",
-                    callback_data=f"order:cancel:{order_id}",
-                )
-            ]
-        )
     rows.append([InlineKeyboardButton(text="Открыть корзину", callback_data="cart:view")])
     rows.append([InlineKeyboardButton(text="Каталог", callback_data="catalog")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -127,6 +118,10 @@ def _cart_summary_text(
         summary += "\nСумма по отмеченным позициям предварительная."
     elif not catalog_loaded:
         summary += "\nНе удалось обновить каталог; цены могут измениться."
+    summary += (
+        "\n\nПеред оформлением проверьте состав и количество товаров. "
+        "После оформления отменить заказ будет нельзя."
+    )
     return summary
 
 

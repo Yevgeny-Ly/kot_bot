@@ -20,6 +20,7 @@ def get_reply_keyboard():
         keyboard=[
             [KeyboardButton(text="Каталог"), KeyboardButton(text="Корзина")],
             [KeyboardButton(text="Правила и условия"), KeyboardButton(text="Контакты")],
+            [KeyboardButton(text="Доставка по городам")],
         ],
         resize_keyboard=True,
     )

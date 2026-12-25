@@ -45,6 +45,20 @@ async def contacts(message: Message):
     await send_screen(message, text)
 
 
+@router.message(F.text == "Доставка по городам")
+async def delivery_by_city(message: Message):
+    text = (
+        "Режим работы курьерской доставки в праздничные дни:\n\n"
+        "26.12 (суббота) — Евпатория\n"
+        "27.12 (воскресенье) — Бахчисарай, Севастополь\n"
+        "28.12 (понедельник) — Ялта, Алушта\n"
+        "29.12 (вторник) — Феодосия, Судак, Белогорск\n"
+        "30.12 (среда) — Севастополь, Бахчисарай\n"
+        "31.12–03.01 — выходные дни"
+    )
+    await send_screen(message, text)
+
+
 @router.message()
 async def delete_unhandled_message(message: Message):
     await delete_user_message(message)
