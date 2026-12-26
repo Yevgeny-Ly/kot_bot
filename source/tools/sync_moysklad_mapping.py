@@ -12,7 +12,7 @@ import zipfile
 from collections import defaultdict
 from pathlib import Path
 
-from workbook_format import BODY_STYLE, HEADER_STYLE, format_sheet
+from workbook_format import BODY_STYLE, HEADER_STYLE, format_sheet, format_workbook
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -441,6 +441,7 @@ def write_review_sheet(mapping_path: Path, rows: list[dict[str, str]]) -> None:
         temporary_path.unlink(missing_ok=True)
         raise SyncError(f"Не удалось обновить лист «Проверить»: {type(error).__name__}") from None
     temporary_path.replace(mapping_path)
+    format_workbook(mapping_path)
 
 
 def _read_existing_manual(rows, existing_by_key: dict[tuple[str, str], dict[str, str]]) -> None:
@@ -701,6 +702,7 @@ def synchronize(mapping_path: Path, product_rows: list[dict]) -> tuple[int, int,
         raise SyncError(f"Не удалось обновить книгу: {type(error).__name__}") from None
 
     temporary_path.replace(mapping_path)
+    format_workbook(mapping_path)
     return len(product_by_sku), len(missing_crosswalk), len(manual_products)
 
 

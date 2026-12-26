@@ -206,7 +206,7 @@ class PriceCatalog:
             return 0
         return min(next(iter(amounts)), max(limit, 0))
 
-    def get_quote(self, sku):
+    def get_quote(self, sku, *, moysklad_stock=0):
         sku = (sku or "").strip()
         if not sku or sku in self._conflicted_egor:
             return None
@@ -240,7 +240,11 @@ class PriceCatalog:
                 if prices:
                     amount = self._single_price(prices)
                     if amount is not None:
-                        surcharge = ETALON_ONLY_SURCHARGE if sku not in self._egor_skus else Decimal("0")
+                        surcharge = (
+                            ETALON_ONLY_SURCHARGE
+                            if moysklad_stock <= 0
+                            else Decimal("0")
+                        )
                         return PriceQuote(amount + surcharge, "Эталон")
         for market in (target_market, "both"):
             prices = self._manual_by_sku_market.get((sku, market), [])

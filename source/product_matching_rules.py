@@ -13,6 +13,7 @@ SPELLING_RULES = (
 COLOR_EMOJI = {
     "🟣": "фиолетовая", "⚫": "серая", "🔵": "синяя",
     "🟢": "зеленая", "🟠": "оранжевая", "⚪": "белая",
+    "🔴": "красная",
 }
 DEFAULT_MARKETS = {"yandex_station": "rst", "tecno": "rst"}
 ALTERNATE_COLOR_MODELS = ("samsung_a",)
@@ -51,7 +52,8 @@ def default_market(name: str) -> str:
     normalized = unicodedata.normalize("NFKC", name).casefold().replace("ё", "е")
     if "tecno" in normalized:
         return DEFAULT_MARKETS["tecno"]
-    if "yandex" in normalized or "яндекс" in normalized or "станция" in normalized:
+    if ("yandex" in normalized or "яндекс" in normalized or "станция" in normalized
+            or re.match(r"^(?:лайт\s*2|миди|стрит|мини\s*3|дуо\s+макс)\b", normalized)):
         return DEFAULT_MARKETS["yandex_station"]
     return "unknown"
 
@@ -71,7 +73,7 @@ def alternate_color_key(name: str) -> tuple[str, ...]:
 
 def matching_key(name: str) -> tuple[str, ...]:
     # Keep model, memory, color and additional features distinct.
-    station = bool(re.search(r"яндекс|станция|лайт|миди", name.casefold()))
+    station = bool(re.search(r"яндекс|станция|лайт|миди|стрит|мини\s*3|дуо\s+макс", name.casefold()))
     if station:
         value = unicodedata.normalize("NFKC", name).casefold().replace("ё", "е")
         for emoji, color in COLOR_EMOJI.items():
@@ -92,7 +94,7 @@ def matching_key(name: str) -> tuple[str, ...]:
 
 
 def expand_station_colors(name: str) -> list[str]:
-    if not re.search(r"яндекс|станция|лайт|миди", name.casefold()):
+    if not re.search(r"яндекс|станция|лайт|миди|стрит|мини\s*3|дуо\s+макс", name.casefold()):
         return [name]
     colors = [emoji for emoji in COLOR_EMOJI if emoji in name]
     if len(colors) < 2:

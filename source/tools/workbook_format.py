@@ -3,10 +3,46 @@
 import xml.etree.ElementTree as ET
 import re
 
-HEADER_STYLE = "17"
-BODY_STYLE = "20"
+HEADER_STYLE = "3"
+BODY_STYLE = "5"
 ROW_HEIGHT = "18"
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+def style_existing_sheet(xml: bytes, header_row: int = 1) -> bytes:
+    """Apply the shared styles without moving rows or changing cell values."""
+    root = ET.fromstring(xml)
+    data = root.find(f"{{{MAIN_NS}}}sheetData")
+    if data is None:
+        return xml
+    for row in data.findall(f"{{{MAIN_NS}}}row"):
+        number = int(row.get("r", "0"))
+        row.set("ht", ROW_HEIGHT)
+        row.set("customHeight", "1")
+        for cell in row.findall(f"{{{MAIN_NS}}}c"):
+            cell.set("s", HEADER_STYLE if number == header_row else BODY_STYLE)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def format_workbook(path):
+    """Format every sheet of the existing mapping workbook."""
+    import zipfile
+    from sync_moysklad_mapping import _sheet_map
+
+    temporary = path.with_suffix(".format.tmp")
+    try:
+        with zipfile.ZipFile(path) as source:
+            _, _, paths = _sheet_map(source)
+            targets = set(paths.values())
+            with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as output:
+                for item in source.infolist():
+                    data = source.read(item.filename)
+                    if item.filename in targets:
+                        data = style_existing_sheet(data)
+                    output.writestr(item, data)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _has_content(row: ET.Element) -> bool:

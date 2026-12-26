@@ -98,17 +98,18 @@ class CatalogTests(unittest.TestCase):
 
         self.assertEqual(prices.get_quote("KOT-0001").amount, Decimal("100"))
         self.assertEqual(prices.get_quote("KOT-0001").source, "Егор")
-        self.assertEqual(prices.get_quote("KOT-0002").amount, Decimal("300"))
+        self.assertEqual(prices.get_quote("KOT-0002").amount, Decimal("800"))
+        self.assertEqual(prices.get_quote("KOT-0002", moysklad_stock=1).amount, Decimal("300"))
         self.assertEqual(prices.get_quote("KOT-0002").source, "Эталон")
-        self.assertEqual(prices.get_quote("KOT-0003").amount, Decimal("400"))
+        self.assertEqual(prices.get_quote("KOT-0003").amount, Decimal("900"))
 
 
 class CheckoutKeyboardTests(unittest.TestCase):
-    def test_successful_checkout_shows_cancel_order_button(self):
+    def test_successful_checkout_hides_cancel_order_button(self):
         markup = _checkout_result_keyboard(order_id="order-123")
         buttons = [button for row in markup.inline_keyboard for button in row]
-        self.assertIn("Отменить заказ", [button.text for button in buttons])
-        self.assertIn("order:cancel:order-123", [button.callback_data for button in buttons])
+        self.assertNotIn("Отменить заказ", [button.text for button in buttons])
+        self.assertNotIn("order:cancel:order-123", [button.callback_data for button in buttons])
 
     def test_checkout_error_without_order_id_has_no_cancel_button(self):
         markup = _checkout_result_keyboard(retry=False)

@@ -107,7 +107,7 @@ def _load_catalog_snapshot():
             CATEGORIES.setdefault(category_key, new_category)
         result.setdefault(category_key, [])
 
-        quote = prices.get_quote(sku)
+        quote = prices.get_quote(sku, moysklad_stock=free_stock)
         if quote is None:
             without_price += 1
             continue
