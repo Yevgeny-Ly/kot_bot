@@ -557,7 +557,8 @@ class MappingCatalog:
         if not matches:
             matches = [item for item in rows if matching_key(item.name) == matching_key(name)]
         if not matches:
-            matches = [item for item in rows if alternate_match(name, item.name)]
+            matches = [item for item in rows if item.match_type == "alternate_color"
+                       and alternate_match(name, item.name)]
         return matches
 
     def resolve_egor(self, name: str, market: str) -> tuple[ProductMapping | None, str]:
