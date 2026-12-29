@@ -32,9 +32,20 @@ async def _migrate_chat_message_references(connection: AsyncConnection):
             )
 
 
+async def _migrate_daily_message_ids(connection: AsyncConnection):
+    columns = await connection.run_sync(
+        lambda sync: {c["name"] for c in inspect(sync).get_columns("daily_messages")}
+    )
+    if "message_id" not in columns:
+        await connection.exec_driver_sql(
+            "ALTER TABLE daily_messages ADD COLUMN message_id INTEGER"
+        )
+
+
 MIGRATIONS = (
     (1, _migrate_phone_number),
     (2, _migrate_chat_message_references),
+    (3, _migrate_daily_message_ids),
 )
 
 

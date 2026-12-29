@@ -3,10 +3,11 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 
 from database.repositories.daily_messages import (
     claim_message, finish_message, pending_recipients, release_message,
+    pending_deletions, mark_message_deleted,
 )
 from settings import settings
 
@@ -49,7 +50,7 @@ async def send_daily_messages(bot, now: datetime):
         if not await claim_message(date, kind, chat_id):
             continue
         try:
-            await bot.send_message(chat_id, MESSAGES[kind][1])
+            message = await bot.send_message(chat_id, MESSAGES[kind][1])
         except TelegramRetryAfter as error:
             # Telegram explicitly rejected this request, so it is safe to retry.
             await release_message(date, kind, chat_id)
@@ -62,8 +63,22 @@ async def send_daily_messages(bot, now: datetime):
             await finish_message(date, kind, chat_id, "unknown")
             logger.warning("Daily message delivery uncertain (%s)", type(error).__name__)
         else:
-            await finish_message(date, kind, chat_id, "sent")
+            await finish_message(date, kind, chat_id, "sent", message.message_id)
         await asyncio.sleep(0.06)
+
+
+async def delete_previous_messages(bot):
+    for chat_id, message_id in await pending_deletions():
+        try:
+            await bot.delete_message(chat_id, message_id)
+        except TelegramBadRequest as error:
+            if "message to delete not found" not in str(error).lower():
+                logger.warning("Could not delete daily message (%s)", type(error).__name__)
+                continue
+        except Exception as error:
+            logger.warning("Could not delete daily message (%s)", type(error).__name__)
+            continue
+        await mark_message_deleted(chat_id, message_id)
 
 
 async def daily_message_worker(bot):
@@ -71,6 +86,7 @@ async def daily_message_worker(bot):
     while True:
         try:
             await send_daily_messages(bot, datetime.now(zone))
+            await delete_previous_messages(bot)
         except Exception as error:
             logger.warning("Daily message worker failed (%s)", type(error).__name__)
         await asyncio.sleep(60)
