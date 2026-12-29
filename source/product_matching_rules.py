@@ -24,6 +24,7 @@ COLOR_WORDS = frozenset(
 )
 LOOKALIKE = str.maketrans("аеорсхукмтнв", "aeopcxykmthb")
 COLOR_ALIASES = {
+    "бежевый": "бежевая", "бежевая": "бежевая",
     "изумрудный": "зеленая", "изумрудная": "зеленая",
     "серый": "серая", "черный": "черная", "красный": "красная",
     "black": "черная", "черный": "черная", "gray": "серая", "серый": "серая",
@@ -98,6 +99,10 @@ def matching_key(name: str) -> tuple[str, ...]:
 def expand_station_colors(name: str) -> list[str]:
     if not re.search(r"яндекс|станция|лайт|миди|стрит|мини\s*3|дуо\s+макс", name.casefold()):
         return [name]
+    if re.fullmatch(r"\s*дуо\s+макс\s*-?\s*[⚫🟠\ufe0f\s]+", name.casefold()):
+        # Egor uses orange for the beige Duo Max and black for black.
+        return [f"Дуо Макс {color}" for emoji, color in
+                (("⚫", "черная"), ("🟠", "бежевая")) if emoji in name]
     colors = [emoji for emoji in COLOR_EMOJI if emoji in name]
     if len(colors) < 2:
         return [name]
