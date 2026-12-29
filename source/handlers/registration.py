@@ -32,6 +32,17 @@ async def cancel_processing(message: Message, state: FSMContext):
     await send_screen(message, "Регистрация отклонена")
 
 
+@router.message(Command("menu"))
+async def restore_menu(message: Message, state: FSMContext):
+    if message.chat.type != "private":
+        return
+    if message.from_user and await has_registered_phone(message.from_user.id):
+        await state.clear()
+        await send_screen(message, "Главное меню", get_reply_keyboard())
+    else:
+        await send_screen(message, "Для регистрации нажмите /start")
+
+
 @router.message(Logging_Form.number, F.text)
 async def number_processing(message: Message, state: FSMContext):
     phone_number = message.text.strip()

@@ -1,7 +1,8 @@
 from aiogram import F, Router
 from aiogram.types import Message
 
-from services.chat_screens import send_screen, delete_user_message
+from services.chat_screens import send_screen, delete_user_message, get_reply_keyboard
+from database.repositories.users import has_registered_phone
 
 
 router = Router()
@@ -61,4 +62,8 @@ async def delivery_by_city(message: Message):
 
 @router.message()
 async def delete_unhandled_message(message: Message):
+    if (message.chat.type == "private" and message.text and message.from_user
+            and await has_registered_phone(message.from_user.id)):
+        await send_screen(message, "Главное меню", get_reply_keyboard())
+        return
     await delete_user_message(message)
