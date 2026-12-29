@@ -13,4 +13,4 @@ class BotCommandsTests(unittest.IsolatedAsyncioTestCase):
         bot = AsyncMock()
         await configure_bot_commands(bot)
         commands = bot.set_my_commands.await_args.args[0]
-        self.assertEqual([command.command for command in commands], ["start", "menu"])
+        self.assertEqual([command.command for command in commands], ["start"])
