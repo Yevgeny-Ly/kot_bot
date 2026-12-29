@@ -9,6 +9,7 @@ from database.bootstrap import initialize_database
 from services.moysklad import warm_catalog_cache
 from services.order_notifications import order_notification_worker
 from services.daily_messages import daily_message_worker
+from services.bot_commands import configure_bot_commands
 from settings import settings
 
 
@@ -25,6 +26,7 @@ async def main():
     daily_message_task = asyncio.create_task(daily_message_worker(bot))
     try:
         await bot.delete_webhook()
+        await configure_bot_commands(bot)
         await dp.start_polling(bot)
     finally:
         for task in (catalog_warm_task, order_notification_task, daily_message_task):
