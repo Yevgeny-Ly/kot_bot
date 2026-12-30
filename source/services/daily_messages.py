@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
@@ -13,6 +13,12 @@ from settings import settings
 
 
 logger = logging.getLogger(__name__)
+NON_WORKING_DATES = frozenset({
+    date(2026, 12, 31),
+    date(2027, 1, 1),
+    date(2027, 1, 2),
+    date(2027, 1, 3),
+})
 MESSAGES = {
     "morning": (9, """👋 Доброе утро!
 
@@ -33,6 +39,8 @@ MESSAGES = {
 
 
 def current_message(now: datetime) -> str | None:
+    if now.date() in NON_WORKING_DATES:
+        return None
     # Do not send a morning greeting after the working day has ended.
     if now.hour >= MESSAGES["evening"][0]:
         return "evening"
