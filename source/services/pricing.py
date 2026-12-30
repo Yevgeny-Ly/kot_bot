@@ -10,6 +10,7 @@ from services.moysklad_client import MoySkladError
 
 logger = logging.getLogger(__name__)
 ETALON_ONLY_SURCHARGE = Decimal("500")
+EGOR_SURCHARGE = Decimal("250")
 
 
 class PriceDataError(MoySkladError):
@@ -213,7 +214,7 @@ class PriceCatalog:
 
         egor_price = self._single_price(self._egor_by_sku.get(sku, []))
         if egor_price is not None:
-            return PriceQuote(egor_price, "Егор")
+            return PriceQuote(egor_price + EGOR_SURCHARGE, "Егор")
 
         markets = self._market_by_sku.get(sku, set())
         if len(markets) > 1:
